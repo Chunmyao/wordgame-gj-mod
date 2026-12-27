@@ -13,6 +13,10 @@ var _frame_id = 0
 var _last_state_sig = ""
 var _pending_events = []
 var _held_actions = {} # action_name -> frames_remaining
+var _pull_locked = false
+var _pending_push_frames = 0
+var _pending_settle_max = 0
+var _pending_idle_accept = false
 var _last_push_ms = 0
 var _push_interval_ms = 120
 var _prev_pos = null
@@ -49,17 +53,42 @@ func _ready():
 		_log("ERROR: WebSocketServer.listen(%d) failed with err=%d" % [LISTEN_PORT, err])
 		return
 	_log("WebSocketServer listening on ws://127.0.0.1:%d" % LISTEN_PORT)
+	get_tree().connect("idle_frame", self, "_on_idle_frame")
 	set_process(true)
 
 func _gen_token(prefix):
 	randomize()
 	return "%s_%08x%08x" % [prefix, randi(), randi()]
 
+func _on_idle_frame():
+	if _pending_idle_accept:
+		_pending_idle_accept = false
+		Input.action_release("ui_accept")
+		_emit_action_event("ui_accept", false)
+		Input.action_press("ui_accept")
+		_held_actions["ui_accept"] = 2
+		_log("idle_frame: triggered ui_accept for esc_hint_wait")
+
 func _process(_delta):
 	if _server != null and _server.is_listening():
 		_server.poll()
 
 	_tick_held_actions()
+	_sync_pull_lock_guard()
+
+	if _pending_push_frames > 0 or _pending_settle_max > 0:
+		if _pending_push_frames > 0:
+			_pending_push_frames -= 1
+		if _pending_settle_max > 0:
+			_pending_settle_max -= 1
+		if _pending_push_frames == 0:
+			var mi = _get_mode_info()
+			if mi.mode == "transition" and mi.reason == "player_busy" and _pending_settle_max > 0:
+				return
+			_pending_settle_max = 0
+			_last_push_ms = OS.get_ticks_msec()
+			_maybe_push_state(true)
+			return
 
 	var now = OS.get_ticks_msec()
 	if now - _last_push_ms >= _push_interval_ms:
@@ -74,6 +103,7 @@ func _tick_held_actions():
 			to_release.append(act)
 	for act in to_release:
 		_held_actions.erase(act)
+		Input.action_release(act)
 		_emit_action_event(act, false)
 
 func _emit_action_event(action_name, pressed):
@@ -83,8 +113,27 @@ func _emit_action_event(action_name, pressed):
 	Input.parse_input_event(ev)
 
 func _tap_action(action_name, hold_frames = 3):
+	if _held_actions.has(action_name):
+		Input.action_release(action_name)
+		_emit_action_event(action_name, false)
 	_emit_action_event(action_name, true)
 	_held_actions[action_name] = hold_frames
+
+func _set_pull_lock(locked):
+	if locked == _pull_locked:
+		return
+	_pull_locked = locked
+	_emit_action_event("ui_alt", locked)
+
+func _sync_pull_lock_guard():
+	if not _pull_locked:
+		return
+	if not Global.player_status.get("has_push_power", false):
+		_set_pull_lock(false)
+		return
+	var cur_mode = _get_mode_info().mode
+	if cur_mode != "map_explore" and cur_mode != "transition":
+		_set_pull_lock(false)
 
 func _on_client_connected(id, _protocol):
 	_log("client_connected id=%d" % id)
@@ -201,6 +250,16 @@ func _get_current_scene_name():
 		return ""
 	return cur.name
 
+func _is_esc_hint_waiting_accept():
+	if EscMenu == null or not EscMenu.has_node("Container/提示"):
+		return false
+	var container = EscMenu.get_node("Container/提示")
+	var cnt = container.get_child_count()
+	if cnt == 0:
+		return false
+	var last = container.get_child(cnt - 1)
+	return last != null and last.get("text") != null and str(last.get("text")) == "▼"
+
 func _get_mode_info():
 	var scene_name = _get_current_scene_name()
 	var cur = get_tree().current_scene
@@ -217,6 +276,8 @@ func _get_mode_info():
 		if EscMenu.is_menu_animating():
 			return {"mode": "transition", "reason": "esc_menu_animating", "stale": true}
 		if EscMenu.is_typing:
+			if _is_esc_hint_waiting_accept():
+				return {"mode": "esc_hint_wait", "reason": "", "stale": false}
 			return {"mode": "esc_hint_typing", "reason": "hint_typing", "stale": true}
 		if EscMenu.get("is_in_exit_dialog"):
 			return {"mode": "esc_exit_dialog", "reason": "", "stale": false}
@@ -254,6 +315,9 @@ func _build_available_actions(mode_info):
 		actions.append({"action": "accept", "label": "确认", "desc": "确认当前选项。", "params": {}})
 		actions.append({"action": "cancel", "label": "返回", "desc": "关闭或返回上一级菜单。", "params": {}})
 		return actions
+	if mode == "esc_hint_wait":
+		actions.append({"action": "accept", "label": "确认提示", "desc": "确认提示末尾 ▼，返回暂停菜单。", "params": {}})
+		return actions
 	if mode == "dialogue_wait":
 		actions.append({"action": "accept", "label": "继续对话", "desc": "确认 ▼ 并推进当前对白。", "params": {}})
 		return actions
@@ -265,7 +329,10 @@ func _build_available_actions(mode_info):
 		if Global.player_status.get("has_backspace_power", false):
 			actions.append({"action": "backspace", "label": "删字", "desc": "使用杜尔之剑删除面前的文字。", "params": {}})
 		if Global.player_status.get("has_push_power", false):
-			actions.append({"action": "pull_hold", "label": "按住拉字", "desc": "锁定并拉动面前可推动的文字（与移动配合）。", "params": {}})
+			if _pull_locked:
+				actions.append({"action": "pull_unlock", "label": "松开拉字", "desc": "释放 ui_alt，结束拉字锁定。", "params": {}})
+			else:
+				actions.append({"action": "pull_lock", "label": "锁定拉字", "desc": "持续按住 ui_alt，锁定面前可拉动的文字；随后可分步调用 move 拉动，完成后调用 pull_unlock。", "params": {}})
 		if Global.player_status.get("has_ctrl_z_power", false):
 			actions.append({"action": "undo", "label": "回溯", "desc": "使用安度药水重置当前动作（Ctrl+Z）。", "params": {}})
 		actions.append({"action": "menu", "label": "打开菜单", "desc": "打开 Esc 暂停与提示菜单。", "params": {}})
@@ -326,26 +393,61 @@ func _build_world_state(mode_info):
 	if gmap != null and is_instance_valid(gmap):
 		world["map_name"] = str(Global.now_map_name)
 		world["section_name"] = str(Global.now_game_section) if Global.now_game_section != null else ""
-		var arr = gmap.get_map_text_array("horizontal")
-		var rows = []
-		for r in arr:
-			var line = ""
-			for ch in r:
-				line += str(ch)
-			rows.append(line)
-		world["grid_rows"] = rows
-		world["grid_size"] = {"width": int(gmap.bound.size.x), "height": int(gmap.bound.size.y)}
 
-		# Visual-only annotations: color anomalies, push/delete affordances visible or discovered, typed tags
+		# Clip strictly to the active 32x18 camera viewport (Information Parity: match human screen)
+		var cell_sz = gmap.get_cell_size() if gmap.has_method("get_cell_size") else Vector2(60, 60)
+		var cell_w = float(cell_sz.x) if cell_sz.x > 0 else 60.0
+		var cell_h = float(cell_sz.y) if cell_sz.y > 0 else 60.0
+		var vp_w = 32
+		var vp_h = 18
+		var bx = int(gmap.bound.position.x)
+		var by = int(gmap.bound.position.y)
+		var bw = int(gmap.bound.size.x)
+		var bh = int(gmap.bound.size.y)
+		var vp_x = bx
+		var vp_y = by
+		if gmap.player != null and is_instance_valid(gmap.player) and gmap.player.has_node("Camera"):
+			var cam = gmap.player.get_node("Camera")
+			var cpos = cam.get_camera_position()
+			vp_x = int(floor((cpos.x - (vp_w * cell_w) / 2.0) / cell_w + 0.5))
+			vp_y = int(floor((cpos.y - (vp_h * cell_h) / 2.0) / cell_h + 0.5))
+		if bw <= vp_w:
+			vp_x = bx
+			vp_w = bw
+		else:
+			vp_x = int(clamp(vp_x, bx, bx + bw - vp_w))
+		if bh <= vp_h:
+			vp_y = by
+			vp_h = bh
+		else:
+			vp_y = int(clamp(vp_y, by, by + bh - vp_h))
+		var vp_rect = Rect2(vp_x, vp_y, vp_w, vp_h)
+
+		# Build viewport-only visible character grid (never expose off-screen or hidden events)
+		var grid_arr = []
+		for _gy in range(vp_h):
+			var row_chars = []
+			for _gx in range(vp_w):
+				row_chars.append("＿")
+			grid_arr.append(row_chars)
+
+		# Visual-only annotations: color anomalies, rotation, typed/dialog-end tags
 		# STRICTLY DO NOT read gmap.sentence_rules or unrevealed event commands/conditions!
 		var styled = []
 		for ev in get_tree().get_nodes_in_group("events"):
 			if not is_instance_valid(ev) or not ev.existing or not ev.visible:
 				continue
+			if ev.modulate.a <= 0.01:
+				continue
 			if gmap.has_node("TopLayer") and gmap.get_node("TopLayer").is_a_parent_of(ev):
 				continue
-			if not gmap.bound.has_point(ev.nowPos):
+			var pos = ev.nowPos
+			if not vp_rect.has_point(pos):
 				continue
+			var lx = int(pos.x) - vp_x
+			var ly = int(pos.y) - vp_y
+			if ev.text and ly >= 0 and ly < vp_h and lx >= 0 and lx < vp_w:
+				grid_arr[ly][lx] = str(ev.text)
 			var col = "#ffffff"
 			if ev.has_node("WordSprite"):
 				var ws = ev.get_node("WordSprite")
@@ -356,18 +458,34 @@ func _build_world_state(mode_info):
 			var is_end = ev.is_in_group("dialog-end-icon")
 			if col != "#ffffff" or rot != 0 or is_typed or is_end:
 				styled.append({
-					"x": int(ev.nowPos.x),
-					"y": int(ev.nowPos.y),
+					"x": int(pos.x),
+					"y": int(pos.y),
 					"char": str(ev.text),
 					"color": col,
 					"rotation": rot,
 					"typed": is_typed,
 					"dialog_end": is_end
 				})
+
+		if gmap.player != null and is_instance_valid(gmap.player) and vp_rect.has_point(gmap.player.nowPos):
+			var plx = int(gmap.player.nowPos.x) - vp_x
+			var ply = int(gmap.player.nowPos.y) - vp_y
+			if ply >= 0 and ply < vp_h and plx >= 0 and plx < vp_w:
+				grid_arr[ply][plx] = "Ｍ"
+
+		var rows = []
+		for r in grid_arr:
+			var line = ""
+			for ch in r:
+				line += str(ch)
+			rows.append(line)
+		world["grid_rows"] = rows
+		world["grid_size"] = {"width": vp_w, "height": vp_h}
+		world["viewport"] = {"x": vp_x, "y": vp_y, "width": vp_w, "height": vp_h}
 		if styled.size() > 0:
 			world["styled_cells"] = styled
 
-		# EffectLayer visible hint boxes (already drawn on screen to player)
+		# EffectLayer visible hint boxes clipped to viewport
 		if gmap.has_node("EffectLayer"):
 			var eff = gmap.get_node("EffectLayer")
 			var hints = []
@@ -377,12 +495,13 @@ func _build_world_state(mode_info):
 					if typeof(item) == TYPE_DICTIONARY and item.get("name", "") == "hint":
 						var rc = item.get("range")
 						if typeof(rc) == TYPE_RECT2:
-							hints.append({
-								"x": int(rc.position.x / 60.0),
-								"y": int(rc.position.y / 60.0),
-								"w": int(rc.size.x / 60.0),
-								"h": int(rc.size.y / 60.0)
-							})
+							var hx = int(rc.position.x / cell_w)
+							var hy = int(rc.position.y / cell_h)
+							var hw = int(rc.size.x / cell_w)
+							var hh = int(rc.size.y / cell_h)
+							var hrect = Rect2(hx, hy, hw, hh)
+							if vp_rect.intersects(hrect):
+								hints.append({"x": hx, "y": hy, "w": hw, "h": hh})
 			if hints.size() > 0:
 				world["visual_hints"] = hints
 
@@ -413,29 +532,25 @@ func _collect_diff_events(world, pub):
 	var evs = []
 	var cur_map = world.get("map_name", "")
 	if _prev_map_name != null and cur_map != "" and cur_map != _prev_map_name:
-		evs.append({"kind": "map_changed", "urgency": "normal", "trust": "system", "data": {"from": _prev_map_name, "to": cur_map}})
+		evs.append({"kind": "map_changed", "urgency": "interrupt", "trust": "system", "text": "切换地图: %s -> %s" % [_prev_map_name, cur_map], "data": {"from": _prev_map_name, "to": cur_map}})
 	_prev_map_name = cur_map
 
 	var cur_mode = world.get("mode", "")
-	if _prev_mode != null and cur_mode != _prev_mode:
-		var urg = "interrupt" if cur_mode == "dialogue_wait" else "background"
-		evs.append({"kind": "mode_changed", "urgency": urg, "trust": "system", "data": {"from": _prev_mode, "to": cur_mode}})
-	_prev_mode = cur_mode
+	if _prev_mode != null and cur_mode != _prev_mode and cur_mode != "transition" and _prev_mode != "transition":
+		var urg = "interrupt" if cur_mode in ["dialogue_wait", "esc_hint_wait", "cutscene"] else "background"
+		evs.append({"kind": "mode_changed", "urgency": urg, "trust": "system", "text": "模式切换: %s -> %s" % [_prev_mode, cur_mode], "data": {"from": _prev_mode, "to": cur_mode}})
+	if cur_mode != "transition":
+		_prev_mode = cur_mode
 
 	var powers = pub.get("powers", {})
 	for k in powers.keys():
 		if _prev_powers.has(k) and bool(_prev_powers[k]) != bool(powers[k]):
-			evs.append({"kind": "power_changed", "urgency": "interrupt", "trust": "system", "data": {"power": k, "enabled": bool(powers[k])}})
+			evs.append({"kind": "power_changed", "urgency": "interrupt", "trust": "system", "text": "能力变化: %s=%s" % [k, str(bool(powers[k]))], "data": {"power": k, "enabled": bool(powers[k])}})
 	_prev_powers = powers.duplicate()
 
 	if pub.has("position"):
-		var pos = pub.position
-		if _prev_pos != null and (pos.x != _prev_pos.x or pos.y != _prev_pos.y):
-			evs.append({"kind": "moved", "urgency": "background", "trust": "system", "data": {"x": pos.x, "y": pos.y}})
-		_prev_pos = pos.duplicate()
+		_prev_pos = pub.position.duplicate()
 	if pub.has("facing"):
-		if _prev_dir != null and pub.facing != _prev_dir:
-			evs.append({"kind": "turned", "urgency": "background", "trust": "system", "data": {"facing": pub.facing}})
 		_prev_dir = pub.facing
 	return evs
 
@@ -512,6 +627,19 @@ func _handle_action(id, msg):
 		params = {}
 
 	var mode_info = _get_mode_info()
+	var allowed = _build_available_actions(mode_info)
+	var is_allowed = false
+	for a in allowed:
+		if str(a.get("action", "")) == action:
+			is_allowed = true
+			break
+	if not is_allowed and action != "wait":
+		var rej = {"type": "action_ack", "action_id": action_id, "ok": false, "error": "illegal_action", "detail": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode], "transitioning": bool(mode_info.stale)}
+		if action_id != "":
+			_seen_action_ids[action_id] = rej.duplicate()
+		_send_json(id, rej)
+		return
+
 	var ok = false
 	var err_code = ""
 	var detail = ""
@@ -532,7 +660,10 @@ func _handle_action(id, msg):
 			_tap_action("ui_down")
 			ok = true
 		"accept":
-			_tap_action("ui_accept")
+			if mode_info.mode == "esc_hint_wait":
+				_pending_idle_accept = true
+			else:
+				_tap_action("ui_accept")
 			ok = true
 		"cancel":
 			_tap_action("ui_cancel")
@@ -555,13 +686,16 @@ func _handle_action(id, msg):
 			else:
 				err_code = "illegal_action"
 				detail = "backspace power not unlocked"
-		"pull_hold":
+		"pull_lock":
 			if Global.player_status.get("has_push_power", false):
-				_tap_action("ui_alt", 15)
+				_set_pull_lock(true)
 				ok = true
 			else:
 				err_code = "illegal_action"
 				detail = "push/pull power not unlocked"
+		"pull_unlock":
+			_set_pull_lock(false)
+			ok = true
 		"undo":
 			if Global.player_status.get("has_ctrl_z_power", false):
 				_emit_action_event("ui_ctrl", true)
@@ -589,4 +723,8 @@ func _handle_action(id, msg):
 		_seen_action_ids[action_id] = ack.duplicate()
 	_send_json(id, ack)
 	if ok:
-		_maybe_push_state(true)
+		if action == "wait":
+			_maybe_push_state(true)
+		else:
+			_pending_push_frames = 3
+			_pending_settle_max = 24

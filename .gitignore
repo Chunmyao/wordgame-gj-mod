@@ -2,6 +2,8 @@ tools/*.zip
 dump/
 *.log
 conformance_*.txt
+*_report.txt
+*token*.txt
 __pycache__/
 *.pyc
 third_party/

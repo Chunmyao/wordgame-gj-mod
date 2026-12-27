@@ -1,0 +1,330 @@
+{
+  "available_actions": [
+    {
+      "action": "move",
+      "desc": "向指定方向转身或前进一步（若朝向不同则先转身）。",
+      "label": "转身或移动",
+      "params": {
+        "direction": {
+          "type": "enum",
+          "values": [
+            "up",
+            "down",
+            "left",
+            "right"
+          ]
+        }
+      }
+    },
+    {
+      "action": "accept",
+      "desc": "与面前的文字或物体交互。",
+      "label": "交互",
+      "params": {}
+    },
+    {
+      "action": "menu",
+      "desc": "打开 Esc 暂停与提示菜单。",
+      "label": "打开菜单",
+      "params": {}
+    },
+    {
+      "action": "wait",
+      "desc": "保持原地等待状态更新。",
+      "label": "等待",
+      "params": {}
+    }
+  ],
+  "events": [],
+  "frame_id": 120,
+  "protocol": "0.3",
+  "self": {
+    "id": "player_1",
+    "private": {},
+    "public": {
+      "facing": "left",
+      "position": {
+        "x": 3,
+        "y": 10
+      },
+      "powers": {
+        "backspace": false,
+        "ctrl_z": false,
+        "push": false,
+        "split": false
+      },
+      "pulling": false
+    }
+  },
+  "type": "semantic_frame",
+  "world": {
+    "dialogue_waiting": false,
+    "grid_rows": [
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿「趕快開門出去吧⋯⋯」＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿Ｍ＿在心裡對著自己說，並舉步向前。＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+      "＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿"
+    ],
+    "grid_size": {
+      "height": 18,
+      "width": 32
+    },
+    "map_name": "map0001",
+    "mode": "map_explore",
+    "scene": "Node",
+    "section_name": "0-1",
+    "sentence_legal_playing": false,
+    "stale": false,
+    "status": "playing",
+    "styled_cells": [
+      {
+        "char": "門",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 8,
+        "y": 8
+      },
+      {
+        "char": "「",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 4,
+        "y": 8
+      },
+      {
+        "char": "趕",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 5,
+        "y": 8
+      },
+      {
+        "char": "快",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 6,
+        "y": 8
+      },
+      {
+        "char": "開",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 7,
+        "y": 8
+      },
+      {
+        "char": "出",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 9,
+        "y": 8
+      },
+      {
+        "char": "去",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 10,
+        "y": 8
+      },
+      {
+        "char": "吧",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 11,
+        "y": 8
+      },
+      {
+        "char": "⋯",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 12,
+        "y": 8
+      },
+      {
+        "char": "⋯",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 13,
+        "y": 8
+      },
+      {
+        "char": "」",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 14,
+        "y": 8
+      },
+      {
+        "char": "在",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 5,
+        "y": 10
+      },
+      {
+        "char": "心",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 6,
+        "y": 10
+      },
+      {
+        "char": "裡",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 7,
+        "y": 10
+      },
+      {
+        "char": "對",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 8,
+        "y": 10
+      },
+      {
+        "char": "著",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 9,
+        "y": 10
+      },
+      {
+        "char": "自",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 10,
+        "y": 10
+      },
+      {
+        "char": "己",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 11,
+        "y": 10
+      },
+      {
+        "char": "說",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 12,
+        "y": 10
+      },
+      {
+        "char": "，",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 13,
+        "y": 10
+      },
+      {
+        "char": "並",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 14,
+        "y": 10
+      },
+      {
+        "char": "舉",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 15,
+        "y": 10
+      },
+      {
+        "char": "步",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 16,
+        "y": 10
+      },
+      {
+        "char": "向",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 17,
+        "y": 10
+      },
+      {
+        "char": "前",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 18,
+        "y": 10
+      },
+      {
+        "char": "。",
+        "color": "#ffffff",
+        "dialog_end": false,
+        "rotation": 0,
+        "typed": true,
+        "x": 19,
+        "y": 10
+      }
+    ]
+  }
+}
