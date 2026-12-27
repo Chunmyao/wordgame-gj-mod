@@ -1,0 +1,11 @@
+tools/*.zip
+dump/
+*.log
+__pycache__/
+*.pyc
+third_party/
+.env
+ipc/
+*.tmp
+*.pck
+AGENTS.md
