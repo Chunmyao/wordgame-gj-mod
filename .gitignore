@@ -1,6 +1,7 @@
 tools/*.zip
 dump/
 *.log
+conformance_*.txt
 __pycache__/
 *.pyc
 third_party/
