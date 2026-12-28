@@ -32,6 +32,8 @@ from typing import Any
 
 import websockets
 
+from builtin_ai_driver import PROVIDER_PRESETS, BuiltinAIDriver
+
 BASE_DIR = Path(__file__).resolve().parent
 SAMPLE_PATH = BASE_DIR / "samples" / "stage1_frame.json"
 
@@ -452,12 +454,31 @@ HTML_PAGE = r"""<!doctype html>
   .modal-field { display: flex; flex-direction: column; gap: 5px; }
   .modal-field label { font-size: 11px; color: var(--muted); font-weight: 700; }
   .modal-row { display: flex; align-items: center; gap: 6px; }
-  .modal-row input[type=text] {
+  .modal-row input[type=text],
+  .modal-row input[type=password],
+  .modal-row select {
     flex: 1; min-width: 0; padding: 6px 10px; border-radius: 7px;
     background: rgba(6,8,13,.9); border: 1px solid var(--border-strong); color: var(--text);
     font-family: var(--mono); font-size: 12px; outline: none;
   }
-  .modal-row input[type=text]:focus { border-color: var(--accent); }
+  .modal-row input[type=text]:focus,
+  .modal-row input[type=password]:focus,
+  .modal-row select:focus { border-color: var(--accent); }
+  .modal-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .direct-pane { display: none; flex-direction: column; gap: 10px; }
+  .direct-pane.active { display: flex; }
+  .mcp-pane { display: none; flex-direction: column; gap: 10px; }
+  .mcp-pane.active { display: flex; }
+  .driver-stat {
+    padding: 8px 10px; border-radius: 8px; background: rgba(6,8,13,.75); border: 1px solid var(--border);
+    font-family: var(--mono); font-size: 11.5px; color: #cbd5e1;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  }
+  .driver-err {
+    font-size: 11.5px; color: #fda4af; background: rgba(244,63,94,.12);
+    border: 1px solid rgba(251,113,133,.35); border-radius: 7px; padding: 6px 10px;
+    display: none; white-space: pre-wrap; word-break: break-word;
+  }
   .modal-tabs {
     display: flex; gap: 4px; padding: 3px; border-radius: 8px;
     background: rgba(6,8,13,.7); border: 1px solid var(--border);
@@ -622,7 +643,7 @@ HTML_PAGE = r"""<!doctype html>
 <div class="modal-backdrop" id="aiModal" onclick="if(event.target===this)closeAiModal()">
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
     <div class="modal-hd">
-      <h2 id="aiModalTitle">接入 AI 客户端（MCP 一键配置）</h2>
+      <h2 id="aiModalTitle">接入 AI（API Key 直玩 / MCP 配置）</h2>
       <button class="btn" onclick="refreshAiConfig()">刷新状态</button>
       <button class="btn" onclick="closeAiModal()">关闭</button>
     </div>
@@ -632,33 +653,99 @@ HTML_PAGE = r"""<!doctype html>
         <span class="badge" id="aiGwStatus">MCP 网关检测中…</span>
         <span class="badge info" id="aiTokStatus">Token 读取中…</span>
       </div>
-      <div class="modal-field">
-        <label for="aiMcpUrl">MCP HTTP 端点（远程访问可填 Funnel / 反代域名，自动保存）</label>
-        <div class="modal-row">
-          <input type="text" id="aiMcpUrl" placeholder="http://127.0.0.1:8783/mcp" oninput="onAiMcpUrlInput()">
-          <button class="btn" onclick="resetAiMcpUrl()">恢复默认</button>
-        </div>
-      </div>
-      <div class="modal-field">
-        <label for="aiTokenVal">Bearer Token（仅本机回环可读，请勿公开分享）</label>
-        <div class="modal-row">
-          <input type="text" id="aiTokenVal" readonly value="">
-          <button class="btn" id="btnToggleToken" onclick="toggleAiToken()">显示</button>
-          <button class="btn" id="btnCopyToken" onclick="copyAiToken()">复制 Token</button>
-        </div>
-      </div>
       <div class="modal-tabs">
-        <button class="tab active" id="tabHttp" onclick="selectAiTab('http')">通用 HTTP JSON</button>
+        <button class="tab active" id="tabDirect" onclick="selectAiTab('direct')">API Key 直玩</button>
+        <button class="tab" id="tabHttp" onclick="selectAiTab('http')">HTTP JSON</button>
         <button class="tab" id="tabCodex" onclick="selectAiTab('codex')">Codex TOML</button>
-        <button class="tab" id="tabStdio" onclick="selectAiTab('stdio')">本地 stdio JSON</button>
-        <button class="tab" id="tabPrompt" onclick="selectAiTab('prompt')">开玩 Prompt</button>
+        <button class="tab" id="tabStdio" onclick="selectAiTab('stdio')">stdio JSON</button>
+        <button class="tab" id="tabPrompt" onclick="selectAiTab('prompt')">Prompt</button>
       </div>
-      <div class="modal-code">
-        <pre id="aiConfigCode"></pre>
+
+      <div class="direct-pane active" id="directAiPane">
+        <div class="driver-stat">
+          <span class="badge" id="aiDriverBadge">未启动</span>
+          <span id="aiDriverStats">轮次 0 · 输入 0 tok · 输出 0 tok</span>
+        </div>
+        <div class="driver-err" id="aiDriverErr"></div>
+        <div class="modal-grid2">
+          <div class="modal-field">
+            <label for="aiPreset">模型厂商预设</label>
+            <div class="modal-row">
+              <select id="aiPreset" onchange="onAiPresetChange()">
+                <option value="deepseek">DeepSeek</option>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="anthropic">Anthropic Claude</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="ollama">Ollama / 本地模型</option>
+                <option value="custom">自定义 OpenAI 兼容</option>
+              </select>
+            </div>
+          </div>
+          <div class="modal-field">
+            <label for="aiApiType">接口协议</label>
+            <div class="modal-row">
+              <select id="aiApiType">
+                <option value="openai">OpenAI 兼容 (/chat/completions)</option>
+                <option value="anthropic">Anthropic (/v1/messages)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-grid2">
+          <div class="modal-field">
+            <label for="aiBaseUrl">Base URL</label>
+            <div class="modal-row">
+              <input type="text" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1">
+            </div>
+          </div>
+          <div class="modal-field">
+            <label for="aiModel">模型名 (Model)</label>
+            <div class="modal-row">
+              <input type="text" id="aiModel" list="aiModelList" placeholder="deepseek-chat">
+              <datalist id="aiModelList"></datalist>
+            </div>
+          </div>
+        </div>
+        <div class="modal-field">
+          <label for="aiApiKey">API Key（仅保存在当前进程内存，不写盘、不入 Git/回放；本地 Ollama 可留空）</label>
+          <div class="modal-row">
+            <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off">
+            <button class="btn" id="btnToggleApiKey" onclick="toggleAiApiKey()">显示</button>
+          </div>
+        </div>
+        <div class="modal-ft">
+          <span>直连游戏 WebSocket，右侧实时显示思考流/Token，支持网页暂停与人类指令。</span>
+          <div style="display:flex;gap:6px;flex-shrink:0">
+            <button class="btn danger" id="btnStopBuiltinAi" onclick="stopBuiltinAi()" style="display:none">停止 AI</button>
+            <button class="btn primary" id="btnStartBuiltinAi" onclick="startBuiltinAi()">启动内置 AI</button>
+          </div>
+        </div>
       </div>
-      <div class="modal-ft">
-        <span id="aiConfigHint">粘贴到 Claude Desktop / Cursor / Codex / 自定义 MCP 连接器后即可直接游玩。</span>
-        <button class="btn primary" id="btnCopyConfig" onclick="copyAiConfig()">复制当前配置</button>
+
+      <div class="mcp-pane" id="mcpAiPane">
+        <div class="modal-field">
+          <label for="aiMcpUrl">MCP HTTP 端点（远程访问可填 Funnel / 反代域名，自动保存）</label>
+          <div class="modal-row">
+            <input type="text" id="aiMcpUrl" placeholder="http://127.0.0.1:8783/mcp" oninput="onAiMcpUrlInput()">
+            <button class="btn" onclick="resetAiMcpUrl()">恢复默认</button>
+          </div>
+        </div>
+        <div class="modal-field">
+          <label for="aiTokenVal">Bearer Token（仅本机回环可读，请勿公开分享）</label>
+          <div class="modal-row">
+            <input type="text" id="aiTokenVal" readonly value="">
+            <button class="btn" id="btnToggleToken" onclick="toggleAiToken()">显示</button>
+            <button class="btn" id="btnCopyToken" onclick="copyAiToken()">复制 Token</button>
+          </div>
+        </div>
+        <div class="modal-code">
+          <pre id="aiConfigCode"></pre>
+        </div>
+        <div class="modal-ft">
+          <span id="aiConfigHint">粘贴到 Claude Desktop / Cursor / Codex / 自定义 MCP 连接器后即可直接游玩。</span>
+          <button class="btn primary" id="btnCopyConfig" onclick="copyAiConfig()">复制当前配置</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1316,8 +1403,113 @@ let aiCfg = {
   gateway_online: false,
   game_online: false
 };
-let aiTab = 'http';
+let aiTab = 'direct';
 let aiTokenShown = false;
+let aiPresets = {};
+let aiStatusTimer = null;
+
+function applyAiPresetFields(key, forceModel) {
+  const p = aiPresets[key];
+  if (!p) return;
+  document.getElementById('aiApiType').value = p.api_type || 'openai';
+  if (p.base_url !== undefined && (key !== 'custom' || forceModel)) {
+    document.getElementById('aiBaseUrl').value = p.base_url || '';
+  }
+  const dl = document.getElementById('aiModelList');
+  dl.innerHTML = (p.models || []).map(m => `<option value="${esc(m)}">`).join('');
+  if (forceModel || !document.getElementById('aiModel').value.trim()) {
+    document.getElementById('aiModel').value = p.model || '';
+  }
+  document.getElementById('aiApiKey').placeholder = p.needs_key === false ? '本地模型可留空' : 'sk-...';
+}
+
+function onAiPresetChange() {
+  const key = document.getElementById('aiPreset').value;
+  applyAiPresetFields(key, true);
+}
+
+function toggleAiApiKey() {
+  const inp = document.getElementById('aiApiKey');
+  const btn = document.getElementById('btnToggleApiKey');
+  if (inp.type === 'password') {
+    inp.type = 'text';
+    btn.textContent = '隐藏';
+  } else {
+    inp.type = 'password';
+    btn.textContent = '显示';
+  }
+}
+
+function renderDriverStatus(st) {
+  if (!st) return;
+  const badge = document.getElementById('aiDriverBadge');
+  badge.textContent = st.running ? `运行中 · ${st.model || st.provider}` : '未启动';
+  badge.className = 'badge ' + (st.running ? 'ok' : 'warn');
+  document.getElementById('aiDriverStats').textContent =
+    `轮次 ${st.turns ?? 0} · 输入 ${st.in_tokens ?? 0} tok · 输出 ${st.out_tokens ?? 0} tok`;
+  document.getElementById('btnStopBuiltinAi').style.display = st.running ? 'inline-block' : 'none';
+  document.getElementById('btnStartBuiltinAi').textContent = st.running ? '重新启动' : '启动内置 AI';
+  const errEl = document.getElementById('aiDriverErr');
+  if (st.last_error) {
+    errEl.style.display = 'block';
+    errEl.textContent = st.last_error;
+  } else {
+    errEl.style.display = 'none';
+  }
+}
+
+async function refreshDriverStatus() {
+  try {
+    const res = await fetch('/ai/status');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.presets && typeof data.presets === 'object') {
+      const firstInit = Object.keys(aiPresets).length === 0;
+      aiPresets = data.presets;
+      if (firstInit) {
+        applyAiPresetFields(document.getElementById('aiPreset').value || 'deepseek', true);
+      }
+    }
+    renderDriverStatus(data.status || data);
+  } catch {}
+}
+
+async function startBuiltinAi() {
+  const errEl = document.getElementById('aiDriverErr');
+  errEl.style.display = 'none';
+  const payload = {
+    provider: document.getElementById('aiPreset').value,
+    api_type: document.getElementById('aiApiType').value,
+    base_url: document.getElementById('aiBaseUrl').value.trim(),
+    model: document.getElementById('aiModel').value.trim(),
+    api_key: document.getElementById('aiApiKey').value.trim()
+  };
+  try {
+    const res = await fetch('/ai/start', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      errEl.style.display = 'block';
+      errEl.textContent = data.error || '启动失败';
+      return;
+    }
+    renderDriverStatus(data.status);
+  } catch (err) {
+    errEl.style.display = 'block';
+    errEl.textContent = String(err);
+  }
+}
+
+async function stopBuiltinAi() {
+  try {
+    const res = await fetch('/ai/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await res.json();
+    if (data.status) renderDriverStatus(data.status);
+  } catch {}
+}
 
 function getEffectiveMcpUrl() {
   const inp = document.getElementById('aiMcpUrl');
@@ -1386,11 +1578,15 @@ function renderAiSnippet() {
 
 function selectAiTab(tab) {
   aiTab = tab;
+  const isDirect = tab === 'direct';
+  document.getElementById('tabDirect').classList.toggle('active', isDirect);
   document.getElementById('tabHttp').classList.toggle('active', tab === 'http');
   document.getElementById('tabCodex').classList.toggle('active', tab === 'codex');
   document.getElementById('tabStdio').classList.toggle('active', tab === 'stdio');
   document.getElementById('tabPrompt').classList.toggle('active', tab === 'prompt');
-  renderAiSnippet();
+  document.getElementById('directAiPane').classList.toggle('active', isDirect);
+  document.getElementById('mcpAiPane').classList.toggle('active', !isDirect);
+  if (!isDirect) renderAiSnippet();
 }
 
 function onAiMcpUrlInput() {
@@ -1460,16 +1656,24 @@ async function refreshAiConfig() {
   try { saved = localStorage.getItem('wg_mcp_url') || ''; } catch {}
   document.getElementById('aiMcpUrl').value = saved || aiCfg.mcp_url || 'http://127.0.0.1:8783/mcp';
   renderAiTokenField();
-  renderAiSnippet();
+  if (aiTab !== 'direct') renderAiSnippet();
+  await refreshDriverStatus();
 }
 
 function openAiModal() {
   document.getElementById('aiModal').classList.add('open');
+  selectAiTab(aiTab);
   refreshAiConfig();
+  if (aiStatusTimer) clearInterval(aiStatusTimer);
+  aiStatusTimer = setInterval(refreshDriverStatus, 2000);
 }
 
 function closeAiModal() {
   document.getElementById('aiModal').classList.remove('open');
+  if (aiStatusTimer) {
+    clearInterval(aiStatusTimer);
+    aiStatusTimer = null;
+  }
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1705,6 +1909,7 @@ class Hub:
 
 
 HUB = Hub()
+AI_DRIVER = BuiltinAIDriver(HUB)
 DEFAULT_GJ_URI = "ws://127.0.0.1:8769"
 MCP_CFG: dict[str, Any] = {
     "ws_uri": DEFAULT_GJ_URI,
@@ -1763,6 +1968,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(SAMPLE_PATH.read_bytes())
             else:
                 self._send_json({"ok": False, "error": "sample_not_found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        if self.path == "/ai/status":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            self._send_json({"ok": True, "status": AI_DRIVER.status(), "presets": PROVIDER_PRESETS})
             return
 
         if self.path == "/mcp-config":
@@ -1885,6 +2097,27 @@ class Handler(BaseHTTPRequestHandler):
                 return
             entry = HUB.add_directive(text, bool(payload.get("persistent", False)))
             self._send_json({"ok": True, **entry})
+            return
+
+        if self.path == "/ai/start":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                payload = self._read_json()
+                payload["ws_uri"] = str(MCP_CFG.get("ws_uri") or DEFAULT_GJ_URI)
+                st = AI_DRIVER.start(payload)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"ok": True, "status": st})
+            return
+
+        if self.path == "/ai/stop":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            self._send_json({"ok": True, "status": AI_DRIVER.stop()})
             return
 
         if self.path == "/thought":
