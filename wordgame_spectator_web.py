@@ -91,6 +91,7 @@ HTML_PAGE = r"""<!doctype html>
     flex: 1; display: grid; grid-template-columns: 1.38fr 0.62fr;
     gap: 12px; padding: 12px; overflow: hidden; min-height: 0;
   }
+  main.compare-active { grid-template-columns: 1fr 340px; }
   .card {
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
@@ -125,16 +126,66 @@ HTML_PAGE = r"""<!doctype html>
     position: relative; background: #040507; border: 1px solid #2a3449; border-radius: 10px;
     padding: 10px; overflow: auto;
   }
+  .board-wrap.shaking {
+    border-color: rgba(251,191,36,.75);
+    animation: boardShake .18s linear infinite;
+  }
+  @keyframes boardShake {
+    0% { transform: translate(0, 0); }
+    25% { transform: translate(-2px, 1px); }
+    50% { transform: translate(2px, -1px); }
+    75% { transform: translate(-1px, -1px); }
+    100% { transform: translate(1px, 1px); }
+  }
+  .compare-stage { position: relative; width: 100%; }
+  .compare-stage.mode-split {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start;
+  }
+  .pane { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .pane-label {
+    display: none; align-items: center; justify-content: space-between;
+    font-size: 11px; color: var(--muted); font-family: var(--mono); padding: 0 2px;
+  }
+  .compare-stage.mode-split .pane-label,
+  .compare-stage.mode-overlay .human-pane .pane-label { display: flex; }
+  .human-pane { display: none; }
+  .compare-stage.mode-split .human-pane,
+  .compare-stage.mode-overlay .human-pane { display: flex; }
+  .human-video-box {
+    position: relative; width: 100%; aspect-ratio: 16 / 9;
+    background: #000; border: 1px solid #1f293d; border-radius: 6px; overflow: hidden;
+  }
+  .human-video-box video {
+    width: 100%; height: 100%; object-fit: contain; display: block; background: #000;
+  }
   .grid-stage {
     position: relative; display: grid; width: 100%; aspect-ratio: 32 / 18;
-    min-width: 560px; user-select: text;
+    min-width: 560px; user-select: text; container-type: inline-size;
+    background: #040507; border-radius: 6px;
   }
+  .compare-stage.mode-split .grid-stage,
+  .compare-stage.mode-overlay .grid-stage { min-width: 0; }
+  .compare-stage.mode-split .grid-stage { border: 1px solid #1f293d; }
+  .compare-stage.mode-overlay .ai-pane {
+    position: absolute; left: 0; right: 0; bottom: 0; top: 20px;
+    pointer-events: none;
+  }
+  .compare-stage.mode-overlay .grid-stage {
+    background: transparent; opacity: var(--ai-opacity, 0.58);
+  }
+  .compare-stage.mode-overlay .cell { color: #38bdf8; text-shadow: 0 0 3px #000, 0 0 6px rgba(56,189,248,.65); }
+  .compare-stage.mode-overlay .cell.empty { opacity: 0; }
+  .opacity-ctrl {
+    display: none; align-items: center; gap: 6px;
+    font-size: 11.5px; color: var(--muted); font-family: var(--mono);
+  }
+  .opacity-ctrl input[type=range] { width: 84px; accent-color: var(--accent); }
   .cell {
     display: flex; align-items: center; justify-content: center;
-    font-family: var(--mono); font-size: clamp(11px, 1.35vw, 20px); line-height: 1;
+    font-family: var(--mono); font-size: clamp(10px, 1.3vw, 20px); font-size: clamp(8px, 2.35cqw, 22px); line-height: 1;
     color: #f8fafc; position: relative; border-radius: 3px;
   }
-  .cell.empty { color: rgba(148,163,184,.12); font-size: 10px; }
+  .cell.empty { color: rgba(148,163,184,.12); font-size: 9px; }
   .cell.player {
     background: rgba(56,189,248,.22); border: 1px solid rgba(56,189,248,.85);
     color: #7dd3fc; font-weight: 900; box-shadow: 0 0 10px rgba(56,189,248,.28);
@@ -147,6 +198,15 @@ HTML_PAGE = r"""<!doctype html>
     background: #0284c7; color: #fff; padding: 1px 2px; border-radius: 3px;
   }
   .cell.typed { text-shadow: 0 0 6px rgba(255,255,255,.22); }
+  .cell.glow {
+    color: #fef08a; background: rgba(250,204,21,.16);
+    box-shadow: 0 0 12px rgba(250,204,21,.7), inset 0 0 6px rgba(254,240,138,.45);
+    animation: glowPulse 1.3s ease-in-out infinite;
+  }
+  @keyframes glowPulse {
+    0%, 100% { box-shadow: 0 0 8px rgba(250,204,21,.45), inset 0 0 4px rgba(254,240,138,.3); }
+    50% { box-shadow: 0 0 16px rgba(250,204,21,.95), inset 0 0 8px rgba(254,240,138,.65); }
+  }
   .cell.dialog-end {
     color: #fbbf24 !important; animation: blink 1s steps(2, start) infinite;
   }
@@ -156,6 +216,17 @@ HTML_PAGE = r"""<!doctype html>
     position: absolute; pointer-events: none;
     border: 1.5px dashed rgba(251,191,36,.85); background: rgba(251,191,36,.08);
     border-radius: 4px; box-sizing: border-box;
+  }
+  .legal-box {
+    position: absolute; pointer-events: none;
+    border: 2px solid #fde047; background: rgba(250,204,21,.22);
+    box-shadow: 0 0 18px rgba(250,204,21,.65), inset 0 0 12px rgba(250,204,21,.35);
+    border-radius: 5px; box-sizing: border-box;
+    animation: legalPulse .7s ease-in-out infinite;
+  }
+  @keyframes legalPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: .72; transform: scale(1.015); }
   }
 
   .ui-panel {
@@ -198,11 +269,77 @@ HTML_PAGE = r"""<!doctype html>
   .item.thought { border-left: 3px solid var(--violet); }
   .item.action { border-left: 3px solid var(--accent); }
   .item.directive { border-left: 3px solid var(--warn); background: rgba(245,158,11,.08); }
-  .item .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 3px; font-family: var(--mono); }
+  .item .meta { font-size: 10.5px; color: var(--muted); margin-bottom: 4px; font-family: var(--mono); }
+  .item .exec-line { font-size: 12.5px; font-weight: 700; color: #ecfdf5; margin-bottom: 4px; }
+  .item .exec-tag {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; margin-right: 6px;
+    border-radius: 4px; background: rgba(52,211,153,.2); color: #6ee7b7; border: 1px solid rgba(52,211,153,.4);
+    vertical-align: 1px;
+  }
+  .item .intent-line { font-size: 12px; font-weight: 600; color: #e0f2fe; margin-bottom: 3px; }
+  .item .intent-line.same-intent { font-size: 11px; font-weight: 400; color: var(--muted); opacity: .78; }
+  .item .intent-tag {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; margin-right: 6px;
+    border-radius: 4px; background: rgba(56,189,248,.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,.35);
+    vertical-align: 1px;
+  }
+  .item .intent-line.same-intent .intent-tag {
+    background: rgba(148,163,184,.12); color: var(--muted); border-color: rgba(148,163,184,.25);
+  }
+  .item .thought-body { font-size: 12px; color: #cbd5e1; }
+  .item .thought-tag {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; margin-right: 6px;
+    border-radius: 4px; background: rgba(167,139,250,.18); color: #ddd6fe; border: 1px solid rgba(167,139,250,.35);
+    vertical-align: 1px;
+  }
+  .item.outcome-fail { border-left: 3px solid var(--rose); background: rgba(244,63,94,.08); }
+  .item.outcome-warn { border-left: 3px solid var(--warn); background: rgba(245,158,11,.06); }
+  .item .result-line { font-size: 12px; margin-top: 5px; padding-top: 5px; border-top: 1px dashed rgba(148,163,184,.22); color: #d1fae5; }
+  .item .result-line.warn { color: #fde68a; }
+  .item .result-line.fail { color: #fecdd3; font-weight: 600; }
+  .item .result-tag {
+    display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 5px; margin-right: 6px;
+    border-radius: 4px; vertical-align: 1px;
+    background: rgba(52,211,153,.18); color: #6ee7b7; border: 1px solid rgba(52,211,153,.38);
+  }
+  .item .result-line.warn .result-tag {
+    background: rgba(251,191,36,.18); color: #fde68a; border-color: rgba(251,191,36,.4);
+  }
+  .item .result-line.fail .result-tag {
+    background: rgba(244,63,94,.24); color: #fda4af; border-color: rgba(251,113,133,.55);
+  }
+  .step-pills { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+  .step-pill {
+    font-family: var(--mono); font-size: 10.5px; padding: 2px 6px; border-radius: 5px;
+    border: 1px solid rgba(52,211,153,.35); background: rgba(16,185,129,.12); color: #a7f3d0;
+  }
+  .step-pill.turn { border-color: rgba(251,191,36,.45); background: rgba(245,158,11,.12); color: #fde68a; }
+  .step-pill.blocked, .step-pill.fail { border-color: rgba(251,113,133,.6); background: rgba(244,63,94,.2); color: #fecdd3; font-weight: 700; }
+  .step-pill.skipped { border-color: rgba(148,163,184,.25); background: rgba(148,163,184,.08); color: #94a3b8; opacity: .75; }
+  .replay-bar {
+    display: none; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 9px; background: #0c1220; border: 1px solid rgba(251,191,36,.45);
+    font-size: 12px;
+  }
+  .replay-bar.active { display: flex; }
+  .replay-bar input[type=range] { flex: 1; min-width: 140px; accent-color: var(--warn); }
+  .replay-bar select {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 6px; font-size: 11.5px; font-family: var(--mono);
+  }
+  .replay-note {
+    width: 100%; font-size: 11.5px; color: #fde68a; background: rgba(245,158,11,.08);
+    border: 1px solid rgba(251,191,36,.25); border-radius: 6px; padding: 5px 8px;
+    display: none; white-space: pre-wrap;
+  }
 
+  @media (max-width: 1220px) {
+    main.compare-active { grid-template-columns: 1fr; overflow: auto; }
+  }
   @media (max-width: 1020px) {
     main { grid-template-columns: 1fr; overflow: auto; }
     body { height: auto; min-height: 100vh; overflow: auto; }
+    .compare-stage.mode-split { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -217,7 +354,13 @@ HTML_PAGE = r"""<!doctype html>
   </div>
   <span class="badge" id="connBadge">连接中…</span>
   <span class="badge ok" id="pauseBadge">AI 运行中</span>
-  <button class="btn" onclick="loadSample()">加载第一关示例帧</button>
+  <button class="btn primary" id="btnCapture" onclick="toggleHumanCapture()">同屏对比：人类视角</button>
+  <button class="btn" id="btnCompareMode" onclick="toggleCompareMode()" style="display:none">切换：叠层对比</button>
+  <label class="opacity-ctrl" id="opacityCtrl">叠层透明度 <input type="range" id="aiOpacity" min="25" max="90" value="58" oninput="updateAiOpacity(this.value)"></label>
+  <button class="btn" id="btnReplayToggle" onclick="toggleReplayMode()">回放时间轴</button>
+  <button class="btn" onclick="document.getElementById('replayFileInput').click()">导入回放</button>
+  <input type="file" id="replayFileInput" accept=".json" style="display:none" onchange="importReplayFile(this)">
+  <button class="btn" onclick="loadSample()">加载示例帧</button>
   <button class="btn" onclick="location.href='/export-replay'">导出回放 JSON</button>
 </header>
 
@@ -250,11 +393,39 @@ HTML_PAGE = r"""<!doctype html>
       </div>
 
       <div class="board-wrap" id="boardWrap">
-        <div class="grid-stage" id="gridStage">
-          <div style="grid-column:1/-1;display:grid;place-items:center;color:var(--muted);font-size:13px">
-            等待连接 ws://127.0.0.1:8769（或点击右上角“加载第一关示例帧”预览）
+        <div class="compare-stage" id="compareStage">
+          <div class="pane human-pane" id="humanPane">
+            <div class="pane-label"><span>人类视角 · 游戏窗口实时采集</span><span>仅浏览器本地渲染 · 零像素传给 AI</span></div>
+            <div class="human-video-box"><video id="humanVideo" autoplay playsinline muted></video></div>
+          </div>
+          <div class="pane ai-pane" id="aiPane">
+            <div class="pane-label"><span>AI 纯语义视角 · 32×18 网格</span><span id="aiPaneMeta">Information Parity</span></div>
+            <div class="grid-stage" id="gridStage">
+              <div style="grid-column:1/-1;display:grid;place-items:center;color:var(--muted);font-size:13px">
+                等待连接 ws://127.0.0.1:8769（或点击右上角“加载第一关示例帧”预览）
+              </div>
+            </div>
           </div>
         </div>
+      </div>
+
+      <div class="replay-bar" id="replayBar">
+        <span class="badge warn" id="replayBadge">回放模式</span>
+        <button class="btn" onclick="seekReplay(0)" title="首帧">⏮</button>
+        <button class="btn" onclick="stepReplay(-1)" title="上一帧 (←)">◀</button>
+        <button class="btn primary" id="btnReplayPlay" onclick="toggleReplayPlay()" title="播放/暂停 (Space)">▶ 播放</button>
+        <button class="btn" onclick="stepReplay(1)" title="下一帧 (→)">▶</button>
+        <button class="btn" onclick="seekReplay(replayFrames.length - 1)" title="末帧">⏭</button>
+        <select id="replaySpeed" onchange="restartReplayTimerIfPlaying()">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="2">2x</option>
+          <option value="4">4x</option>
+        </select>
+        <input type="range" id="replaySlider" min="0" max="0" value="0" oninput="seekReplay(Number(this.value))">
+        <span class="kv" id="replayInfo">0 / 0</span>
+        <button class="btn resume" onclick="exitReplayMode()">返回实时</button>
+        <div class="replay-note" id="replayNote"></div>
       </div>
 
       <div id="eventsArea" style="display:none">
@@ -292,18 +463,178 @@ HTML_PAGE = r"""<!doctype html>
 <script>
 let isPaused = false;
 let persistCount = 0;
+let humanStream = null;
+let compareMode = 'split';
+
+function updateCompareUI() {
+  const active = !!humanStream;
+  const mainEl = document.querySelector('main');
+  const stage = document.getElementById('compareStage');
+  const btnCap = document.getElementById('btnCapture');
+  const btnMode = document.getElementById('btnCompareMode');
+  const opCtrl = document.getElementById('opacityCtrl');
+
+  mainEl.classList.toggle('compare-active', active && compareMode === 'split');
+  stage.classList.toggle('mode-split', active && compareMode === 'split');
+  stage.classList.toggle('mode-overlay', active && compareMode === 'overlay');
+
+  if (active) {
+    btnCap.textContent = '停止人类视角';
+    btnCap.className = 'btn danger';
+    btnMode.style.display = 'inline-block';
+    btnMode.textContent = compareMode === 'split' ? '切换：叠层对比' : '切换：左右并排';
+    opCtrl.style.display = compareMode === 'overlay' ? 'inline-flex' : 'none';
+  } else {
+    btnCap.textContent = '同屏对比：人类视角';
+    btnCap.className = 'btn primary';
+    btnMode.style.display = 'none';
+    opCtrl.style.display = 'none';
+  }
+}
+
+function stopHumanCapture() {
+  if (humanStream) {
+    for (const t of humanStream.getTracks()) t.stop();
+    humanStream = null;
+  }
+  const vid = document.getElementById('humanVideo');
+  if (vid) vid.srcObject = null;
+  updateCompareUI();
+}
+
+async function toggleHumanCapture() {
+  if (humanStream) {
+    stopHumanCapture();
+    return;
+  }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    addFeed('directive', '浏览器提示', '当前浏览器不支持窗口采集（请使用 Chrome / Edge 打开 localhost 页面）。');
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30, cursor: 'never' },
+      audio: false,
+    });
+    humanStream = stream;
+    const vid = document.getElementById('humanVideo');
+    vid.srcObject = stream;
+    const [track] = stream.getVideoTracks();
+    if (track) track.addEventListener('ended', stopHumanCapture);
+    updateCompareUI();
+  } catch (err) {
+    if (err && err.name !== 'NotAllowedError') {
+      addFeed('directive', '采集失败', String(err));
+    }
+  }
+}
+
+function toggleCompareMode() {
+  if (!humanStream) return;
+  compareMode = compareMode === 'split' ? 'overlay' : 'split';
+  updateCompareUI();
+}
+
+function updateAiOpacity(val) {
+  const stage = document.getElementById('compareStage');
+  stage.style.setProperty('--ai-opacity', (Number(val) / 100).toFixed(2));
+}
 
 const DIR_ARROW = { up: '↑', down: '↓', left: '←', right: '→' };
+const DIR_ZH = { up: '上↑', down: '下↓', left: '左←', right: '右→', '8': '上↑', '2': '下↓', '4': '左←', '6': '右→' };
+let lastIntent = '';
 
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-function addFeed(cls, meta, body) {
+function formatSingleMove(tok) {
+  const s = String(tok || '').trim();
+  const m = s.match(/^move\((?:direction=)?([^)]+)\)$/i);
+  if (m) return DIR_ZH[m[1].trim().toLowerCase()] || `移(${m[1]})`;
+  const map = {
+    accept: '确认/调查',
+    backspace: '删字',
+    pull_lock: '抓字',
+    pull_unlock: '松字',
+    split: '拆字',
+    undo: '回溯',
+    menu: '菜单',
+    cancel: '取消',
+    wait: '等待',
+  };
+  return map[s.toLowerCase()] || s;
+}
+
+function formatExecution(action, params) {
+  if (!action) return '';
+  const act = String(action);
+  const p = (params && typeof params === 'object') ? params : {};
+  if (act === 'move') {
+    const dir = String(p.direction ?? p.dir ?? '').toLowerCase();
+    const zh = DIR_ZH[dir];
+    return zh ? `向${zh} 移动` : `移动 ${JSON.stringify(p)}`;
+  }
+  if (act.startsWith('batch[') && Array.isArray(p.moves)) {
+    const steps = p.moves.map(formatSingleMove);
+    return `连续 ${p.moves.length} 步：${steps.join(' → ')}`;
+  }
+  const direct = {
+    accept: '调查 / 确认翻页',
+    backspace: '挥剑删字 (Backspace)',
+    pull_lock: '抓紧字 (拉字锁定)',
+    pull_unlock: '松开字 (解除拉字)',
+    split: '拆字 (Tab)',
+    undo: '时光回溯 (Ctrl+Z)',
+    menu: '打开菜单 (Esc)',
+    cancel: '取消 / 返回',
+    wait: '原地等待',
+    gamejack_join: `加入游戏席位 (${p.name || 'AI'})`,
+  };
+  if (direct[act]) return direct[act];
+  const extra = Object.keys(p).length ? ' ' + JSON.stringify(p) : '';
+  return `${act}${extra}`;
+}
+
+function renderStepPills(steps) {
+  if (!Array.isArray(steps) || !steps.length) return '';
+  const iconMap = { ok: '✓', turn: '↻', blocked: '✕', fail: '✕', skipped: '⏭' };
+  const pills = steps.map(st => {
+    const k = st.kind || 'ok';
+    const ic = iconMap[k] || '·';
+    const moveZh = formatSingleMove(st.planned);
+    const res = st.result ? ` ${st.result}` : '';
+    const title = `第 ${st.step} 步：${st.planned}${st.result ? ' -> ' + st.result : ''}${st.frame_id != null ? ' (#' + st.frame_id + ')' : ''}`;
+    return `<span class="step-pill ${esc(k)}" title="${esc(title)}">${ic}${st.step}.${esc(moveZh)}${esc(res)}</span>`;
+  });
+  return `<div class="step-pills">${pills.join('')}</div>`;
+}
+
+function addFeed(cls, meta, body, intent = '', execText = '', sameIntent = false, outcome = null) {
   const feed = document.getElementById('feed');
   const div = document.createElement('div');
-  div.className = 'item ' + cls;
-  div.innerHTML = `<div class="meta">${esc(meta)}</div>${esc(body)}`;
+  const outStatus = (outcome && outcome.status) ? outcome.status : '';
+  const extraCls = outStatus === 'fail' ? ' outcome-fail' : (outStatus === 'warn' ? ' outcome-warn' : '');
+  div.className = 'item ' + cls + extraCls;
+  let html = `<div class="meta">${esc(meta)}</div>`;
+  if (execText) {
+    html += `<div class="exec-line"><span class="exec-tag">计划执行</span>${esc(execText)}</div>`;
+  }
+  if (intent) {
+    const iCls = sameIntent ? 'intent-line same-intent' : 'intent-line';
+    const iTag = sameIntent ? '同上意图' : '意图';
+    html += `<div class="${iCls}"><span class="intent-tag">${iTag}</span>${esc(intent)}</div>`;
+  }
+  if (body) {
+    const bodyPrefix = (intent || execText) ? `<span class="thought-tag">预期思考</span>` : '';
+    html += `<div class="thought-body">${bodyPrefix}${esc(body)}</div>`;
+  }
+  if (outcome && (outcome.summary || (Array.isArray(outcome.steps) && outcome.steps.length))) {
+    const rCls = outStatus === 'fail' ? 'result-line fail' : (outStatus === 'warn' ? 'result-line warn' : 'result-line');
+    const rTag = outStatus === 'fail' ? '失败/空挥' : (outStatus === 'warn' ? '实际(偏差)' : '实际结果');
+    html += `<div class="${rCls}"><span class="result-tag">${rTag}</span>${esc(outcome.summary || '')}${renderStepPills(outcome.steps)}</div>`;
+  }
+  div.innerHTML = html;
   feed.prepend(div);
   while (feed.children.length > 120) feed.removeChild(feed.lastChild);
 }
@@ -385,13 +716,21 @@ function renderFrame(f) {
   document.getElementById('stMap').textContent = w.map_name || '-';
   document.getElementById('stSec').textContent = w.section_name || '-';
   document.getElementById('stPos').textContent = sp.position ? `(${sp.position.x}, ${sp.position.y})` : '-';
-  document.getElementById('stFace').textContent = sp.facing ? `${sp.facing} ${DIR_ARROW[sp.facing] || ''}` : '-';
+  const faceText = sp.facing ? `${sp.facing} ${DIR_ARROW[sp.facing] || ''}${sp.facing_char ? ` (${sp.facing_char})` : ''}` : '-';
+  document.getElementById('stFace').textContent = faceText;
+
+  document.getElementById('boardWrap').classList.toggle('shaking', !!w.screen_shake);
 
   const flagEl = document.getElementById('stFlag');
   const flags = [];
   if (w.dialogue_waiting) flags.push('▼ 等待翻页');
   if (w.sentence_legal_playing) flags.push('✨ 改句生效演出');
-  if (sp.pulling) flags.push('🔒 拉字锁定');
+  if (w.esc_hint_visible) flags.push('💡 按 Esc 思考');
+  if (w.ending_video_playing) flags.push('🎬 结局动画');
+  if (w.eye_opening) flags.push('👁️ 睁眼演出');
+  if (w.save_hint_visible) flags.push('💾 自动存档');
+  if (w.screen_shake) flags.push('画面震动');
+  if (sp.pulling) flags.push(sp.pulling_target && sp.pulling_target.char ? `🔒 拉字锁定 (${sp.pulling_target.char})` : '🔒 拉字锁定');
   if (w.transition_reason) flags.push(w.transition_reason);
   if (flags.length) {
     flagEl.style.display = 'inline-block';
@@ -425,9 +764,13 @@ function renderFrame(f) {
     }
     const hintsEl = document.getElementById('uiHints');
     const hints = Array.isArray(ui.revealed_hints) ? ui.revealed_hints : [];
-    if (hints.length) {
+    const ctrls = Array.isArray(ui.controls_hint) ? ui.controls_hint : [];
+    const lines = [];
+    if (hints.length) lines.push(`已解锁提示：\n${hints.join('\n')}`);
+    if (ctrls.length) lines.push(`可用按键：${ctrls.join(' · ')}`);
+    if (lines.length) {
       hintsEl.style.display = 'block';
-      hintsEl.textContent = `已解锁提示：\n${hints.join('\n')}`;
+      hintsEl.textContent = lines.join('\n');
     } else {
       hintsEl.style.display = 'none';
     }
@@ -467,7 +810,8 @@ function renderFrame(f) {
         const ch = chars[x] ?? '＿';
         const key = `${wx},${wy}`;
         const sc = styledMap.get(key);
-        const isPlayer = (wx === px && wy === py) || ch === 'Ｍ';
+        const hasPlayerPos = (px !== null && py !== null);
+        const isPlayer = hasPlayerPos ? (wx === px && wy === py) : (ch === 'Ｍ');
         const isEmpty = !isPlayer && (ch === '＿' || ch === ' ' || ch === '');
 
         const classes = ['cell'];
@@ -477,6 +821,7 @@ function renderFrame(f) {
           if (sp.pulling) classes.push('pulling');
         }
         if (sc && sc.typed) classes.push('typed');
+        if (sc && sc.glow) classes.push('glow');
         if (sc && sc.dialog_end) classes.push('dialog-end');
 
         const styles = [];
@@ -486,11 +831,15 @@ function renderFrame(f) {
         if (sc && sc.rotation) {
           styles.push(`transform:rotate(${Number(sc.rotation)}deg)`);
         }
+        if (sc && typeof sc.opacity === 'number' && !isPlayer) {
+          styles.push(`opacity:${sc.opacity}`);
+        }
 
+        const playerCh = (ch === 'Ｍ' || ch === '＿' || ch === ' ' || ch === '') ? '我' : ch;
         const tip = isPlayer
-          ? `玩家 我 (${wx},${wy}) 朝向 ${sp.facing || '-'}`
-          : `(${wx},${wy}) ${ch}${sc ? ` [${sc.color}${sc.typed ? ' typed' : ''}]` : ''}`;
-        const displayCh = isEmpty ? '·' : (isPlayer ? '我' : esc(ch));
+          ? `玩家 ${playerCh} (${wx},${wy}) 朝向 ${sp.facing || '-'}`
+          : `(${wx},${wy}) ${ch}${sc ? ` [${sc.color}${sc.typed ? ' typed' : ''}${sc.glow ? ' glow' : ''}${typeof sc.opacity === 'number' ? ' α=' + sc.opacity : ''}]` : ''}`;
+        const displayCh = isEmpty ? '·' : (isPlayer ? esc(playerCh) : esc(ch));
         const dirHtml = isPlayer && arrow ? `<span class="dir-tag">${arrow}</span>` : '';
         parts.push(`<div class="${classes.join(' ')}" style="${styles.join(';')}" title="${esc(tip)}">${displayCh}${dirHtml}</div>`);
       }
@@ -504,6 +853,25 @@ function renderFrame(f) {
         const ww = (h.w / width) * 100;
         const hh = (h.h / height) * 100;
         parts.push(`<div class="hint-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%"></div>`);
+      }
+    }
+    // SentenceLegal positive feedback glow box
+    if (w.sentence_legal_rect && typeof w.sentence_legal_rect === 'object') {
+      const lr = w.sentence_legal_rect;
+      const left = ((lr.x - vpX) / width) * 100;
+      const top = ((lr.y - vpY) / height) * 100;
+      const ww = (lr.w / width) * 100;
+      const hh = (lr.h / height) * 100;
+      parts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="改句/解谜生效"></div>`);
+    }
+    // Story text highlight cells
+    if (Array.isArray(w.highlight_cells)) {
+      for (const hc of w.highlight_cells) {
+        const left = ((hc.x - vpX) / width) * 100;
+        const top = ((hc.y - vpY) / height) * 100;
+        const ww = (1 / width) * 100;
+        const hh = (1 / height) * 100;
+        parts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="画面文字高亮"></div>`);
       }
     }
     stage.innerHTML = parts.join('');
@@ -526,6 +894,166 @@ function renderFrame(f) {
   }
 }
 
+let replayMode = false;
+let replayImported = false;
+let replayFrames = [];
+let replayThoughts = [];
+let replayIdx = 0;
+let replayTimer = null;
+let liveLatestFrame = null;
+
+function stopReplayTimer() {
+  if (replayTimer) {
+    clearInterval(replayTimer);
+    replayTimer = null;
+  }
+  const btn = document.getElementById('btnReplayPlay');
+  if (btn) btn.textContent = '▶ 播放';
+}
+
+function restartReplayTimerIfPlaying() {
+  if (!replayTimer) return;
+  stopReplayTimer();
+  toggleReplayPlay();
+}
+
+function toggleReplayPlay() {
+  if (!replayMode || !replayFrames.length) return;
+  if (replayTimer) {
+    stopReplayTimer();
+    return;
+  }
+  if (replayIdx >= replayFrames.length - 1) replayIdx = 0;
+  const speed = Number(document.getElementById('replaySpeed').value || 1);
+  const intervalMs = Math.max(80, Math.round(450 / speed));
+  document.getElementById('btnReplayPlay').textContent = '⏸ 暂停';
+  replayTimer = setInterval(() => {
+    if (replayIdx >= replayFrames.length - 1) {
+      stopReplayTimer();
+      return;
+    }
+    seekReplay(replayIdx + 1);
+  }, intervalMs);
+}
+
+function stepReplay(delta) {
+  if (!replayMode || !replayFrames.length) return;
+  stopReplayTimer();
+  seekReplay(replayIdx + delta);
+}
+
+function findMatchingThought(frameId) {
+  if (frameId == null || !replayThoughts.length) return null;
+  let best = null;
+  for (const item of replayThoughts) {
+    const d = item.data || item;
+    if (!d || d.frame_id == null) continue;
+    if (Number(d.frame_id) <= Number(frameId)) best = d;
+  }
+  return best;
+}
+
+function seekReplay(idx) {
+  if (!replayFrames.length) return;
+  replayIdx = Math.max(0, Math.min(replayFrames.length - 1, idx));
+  const slider = document.getElementById('replaySlider');
+  slider.max = String(Math.max(0, replayFrames.length - 1));
+  slider.value = String(replayIdx);
+  const f = replayFrames[replayIdx];
+  renderFrame(f);
+  const mapName = (f.world && f.world.map_name) || (f.world && f.world.scene) || '-';
+  document.getElementById('replayInfo').textContent = `${replayIdx + 1} / ${replayFrames.length} · #${f.frame_id ?? '-'} · ${mapName}`;
+  const noteEl = document.getElementById('replayNote');
+  const matched = findMatchingThought(f.frame_id);
+  if (matched) {
+    const ex = formatExecution(matched.action || matched.tool, matched.params);
+    const parts = [];
+    if (ex) parts.push(`计划：${ex}`);
+    if (matched.intent) parts.push(`意图：${matched.intent}`);
+    if (matched.outcome && matched.outcome.summary) parts.push(`实际：${matched.outcome.summary}`);
+    if (matched.thought) parts.push(`思考：${matched.thought}`);
+    noteEl.textContent = parts.join(' ｜ ') || matched.reason || '';
+    noteEl.style.display = noteEl.textContent ? 'block' : 'none';
+  } else {
+    noteEl.style.display = 'none';
+  }
+}
+
+async function enterReplayMode(frames, thoughts, isImported) {
+  stopReplayTimer();
+  replayMode = true;
+  replayImported = !!isImported;
+  replayFrames = Array.isArray(frames) ? frames : [];
+  replayThoughts = Array.isArray(thoughts) ? thoughts : [];
+  document.getElementById('replayBar').classList.add('active');
+  document.getElementById('replayBadge').textContent = isImported ? '离线回放' : '回放模式';
+  document.getElementById('btnReplayToggle').className = 'btn danger';
+  document.getElementById('btnReplayToggle').textContent = '退出回放';
+  if (replayFrames.length) {
+    seekReplay(isImported ? 0 : replayFrames.length - 1);
+  } else {
+    document.getElementById('replayInfo').textContent = '0 / 0（暂无录制帧）';
+    document.getElementById('replayNote').style.display = 'none';
+  }
+}
+
+function exitReplayMode() {
+  stopReplayTimer();
+  replayMode = false;
+  replayImported = false;
+  document.getElementById('replayBar').classList.remove('active');
+  document.getElementById('btnReplayToggle').className = 'btn';
+  document.getElementById('btnReplayToggle').textContent = '回放时间轴';
+  if (liveLatestFrame) renderFrame(liveLatestFrame);
+}
+
+async function toggleReplayMode() {
+  if (replayMode) {
+    exitReplayMode();
+    return;
+  }
+  try {
+    const res = await fetch('/replay-data');
+    if (!res.ok) throw new Error('无法拉取回放数据');
+    const data = await res.json();
+    enterReplayMode(data.frames || [], data.thoughts || [], false);
+  } catch (err) {
+    addFeed('directive', '回放失败', String(err));
+  }
+}
+
+function importReplayFile(input) {
+  const file = input.files && input.files[0];
+  input.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(String(reader.result || '{}'));
+      const frames = Array.isArray(data) ? data : (Array.isArray(data.frames) ? data.frames : []);
+      const thoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
+      if (!frames.length) {
+        addFeed('directive', '导入失败', 'JSON 文件中未找到 frames 数组');
+        return;
+      }
+      enterReplayMode(frames, thoughts, true);
+      addFeed('thought', '离线回放', `已导入 ${file.name}（共 ${frames.length} 帧）`);
+    } catch (err) {
+      addFeed('directive', '导入失败', String(err));
+    }
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+document.addEventListener('keydown', (e) => {
+  if (!replayMode) return;
+  const tag = (e.target && e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); stepReplay(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); stepReplay(1); }
+  else if (e.key === ' ') { e.preventDefault(); toggleReplayPlay(); }
+});
+
 const es = new EventSource('/events');
 es.onmessage = (ev) => {
   let msg;
@@ -537,13 +1065,37 @@ es.onmessage = (ev) => {
   } else if (msg.type === 'pause') {
     renderPause(msg.paused);
   } else if (msg.type === 'state' && msg.frame) {
-    renderFrame(msg.frame);
+    liveLatestFrame = msg.frame;
+    if (replayMode && !replayImported) {
+      replayFrames.push(msg.frame);
+      if (replayFrames.length > 2000) replayFrames.shift();
+      document.getElementById('replaySlider').max = String(Math.max(0, replayFrames.length - 1));
+    } else if (!replayMode) {
+      renderFrame(msg.frame);
+    }
   } else if (msg.type === 'thought' && msg.data) {
+    if (replayMode && !replayImported) {
+      replayThoughts.push(msg);
+      if (replayThoughts.length > 2000) replayThoughts.shift();
+    }
     const d = msg.data;
-    const tool = d.tool || d.action || 'thought';
-    const text = d.thought || d.text || JSON.stringify(d);
+    const agent = d.agent || 'AI';
+    const metaParts = [agent];
+    if (d.before_frame_id != null && d.frame_id != null && d.before_frame_id !== d.frame_id) {
+      metaParts.push(`#${d.before_frame_id}→#${d.frame_id}`);
+    } else if (d.frame_id != null) {
+      metaParts.push(`#${d.frame_id}`);
+    }
+    if (typeof d.latency_ms === 'number') metaParts.push(`${d.latency_ms}ms`);
+    if (d.ts) metaParts.push(d.ts);
+    const execText = formatExecution(d.action || d.tool, d.params);
+    const intent = (d.intent || '').trim();
+    const sameIntent = !!intent && intent === lastIntent;
+    if (intent) lastIntent = intent;
+    const thought = (d.thought || '').trim();
+    const fallback = (!intent && !thought && !execText) ? (d.reason || d.text || JSON.stringify(d)) : '';
     const isAct = !!d.action;
-    addFeed(isAct ? 'action' : 'thought', `AI · ${tool}${d.ts ? ' · ' + d.ts : ''}`, text);
+    addFeed(isAct ? 'action' : 'thought', metaParts.join(' · '), thought || fallback, intent, execText, sameIntent, d.outcome || null);
   } else if (msg.type === 'directive' && msg.data) {
     const d = msg.data;
     if (typeof d.persistent_count === 'number') {
@@ -564,7 +1116,8 @@ class Hub:
         self.lock = threading.Lock()
         self.clients: list[queue.Queue[str]] = []
         self.history: collections.deque[dict[str, Any]] = collections.deque(maxlen=30)
-        self.replay_frames: collections.deque[dict[str, Any]] = collections.deque(maxlen=600)
+        self.replay_frames: collections.deque[dict[str, Any]] = collections.deque(maxlen=2000)
+        self.replay_thoughts: collections.deque[dict[str, Any]] = collections.deque(maxlen=2000)
         self.thought_history: collections.deque[dict[str, Any]] = collections.deque(maxlen=80)
         self.latest_status: dict[str, Any] = {"type": "status", "connected": False, "text": "等待连接游戏服务…"}
         self.ai_paused = False
@@ -626,6 +1179,7 @@ class Hub:
                     self.replay_frames.append(frame)
             elif etype in ("thought", "directive"):
                 self.thought_history.append(event)
+                self.replay_thoughts.append(event)
             elif etype == "status":
                 self.latest_status.update(event)
             dead: list[queue.Queue[str]] = []
@@ -697,12 +1251,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "sample_not_found"}, HTTPStatus.NOT_FOUND)
             return
 
+        if self.path == "/replay-data":
+            with HUB.lock:
+                payload = {
+                    "protocol": "0.3",
+                    "game": "wordgame-ep0",
+                    "frames": list(HUB.replay_frames),
+                    "thoughts": list(HUB.replay_thoughts),
+                }
+            self._send_json(payload)
+            return
+
         if self.path == "/export-replay":
             with HUB.lock:
                 payload = {
                     "protocol": "0.3",
                     "game": "wordgame-ep0",
                     "frames": list(HUB.replay_frames),
+                    "thoughts": list(HUB.replay_thoughts),
                 }
             body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
             self.send_response(HTTPStatus.OK)

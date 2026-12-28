@@ -10,12 +10,16 @@ var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
 var _seat_token = ""
 var _seat_peer_id = -1
 var _frame_id = 0
+var _last_critical_frame_id = 0
 var _last_state_sig = ""
 var _pending_events = []
 var _held_actions = {} # action_name -> frames_remaining
 var _pull_locked = false
-var _pending_push_frames = 0
-var _pending_settle_max = 0
+var _settle_active = false
+var _settle_min_frames = 0
+var _settle_max_frames = 0
+var _settle_stable_frames = 0
+var _settle_action = ""
 var _pending_idle_accept = false
 var _last_push_ms = 0
 var _push_interval_ms = 120
@@ -24,9 +28,75 @@ var _prev_dir = null
 var _prev_map_name = null
 var _prev_mode = null
 var _prev_powers = {}
+var _prev_shake = false
+var _prev_sentence_legal = false
+var _prev_esc_hint = false
+var _prev_backspace_fail = false
+var _prev_highlight_sig = ""
+var _prev_glow_sig = ""
+var _prev_ending_video = false
+var _prev_eye_opening = false
+var _prev_save_hint = false
+var _prev_sprite_anim_sig = ""
+var _pending_pull_check = 0
+var _pull_failed_flag = false
+var _pull_auto_unlocked_flag = false
+var _saw_push_anim = false
+var _last_settled_action = ""
+var _action_before_pos = null
+var _action_before_facing = ""
+var _action_before_mode = ""
+var _event_running_frames = 0
+var _prev_bgm = ""
+var _seen_se_ids = {}
+var _recent_se_queue = []
 var _seen_action_ids = {}
 
-const RULES_SUMMARY = "《文字游戏：第零章》：汉字网格解谜游戏。主角为「Ｍ」，空位为「＿」。方向使用 down(2)/left(4)/right(6)/up(8)；首次换向会先转身，再次同向移动。交互动作按当前场景与已解锁能力动态开放（如 accept 交互/翻页、backspace 删字、pull_lock/unlock 拉字、ctrl_z 回溯、esc 菜单）。仅包含人眼可见的字符、颜色、高亮与动画状态。"
+const RULES_SUMMARY = "《文字游戏：第零章》：汉字网格解谜游戏。主角为「我」（致谢页为「你」，精确坐标见 self.position），空位为「＿」。方向使用 down(2)/left(4)/right(6)/up(8)。换向规则：向与当前 facing 不同的方向执行 move 时，第 1 次仅原地转身不位移，需多算 1 步 move 才能前进（例如朝左时向右走 3 格需 4 次 move(right)）。交互距离：accept/backspace/pull_lock 仅对紧邻面前 1 格（self.facing_char）生效，无法隔着空位「＿」交互，请先紧贴目标并确认 facing_char 非「＿」。画面中走动的单字（如镇民）是可面向按 accept 交谈、且会挡路的人物。仅包含人眼可见的字符、颜色、高亮与动画状态。"
+
+# Pass 0 static background character grids for maps whose walls/props are baked into a static PNG Sprite
+const STATIC_BG_GRIDS = {
+	"broken_house": [
+		"牆牆牆爿嗇牆爿嗇牆爿嗇牆牆牆牆牆爿爿嗇牆牆牆爿嗇牆牆牆牆牆牆爿嗇",
+		"爿嗇牆爿爿嗇牆爿爿嗇牆牆牆牆爿爿嗇牆牆爿嗇爿嗇牆牆爿爿嗇爿嗇爿牆",
+		"牆牆爿嗇牆牆牆牆牆爿嗇牆牆爿嗇牆牆牆牆牆爿爿爿嗇牆牆牆爿嗇爿嗇牆",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿牆",
+		"嗇＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿牆",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿爿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿嗇",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿嗇",
+		"牆＿＿＿椅＿椅＿椅＿＿＿＿＿＿＿＿＿＿＿＿＿＿椅＿椅＿椅＿＿＿牆",
+		"嗇＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿牆",
+		"牆＿椅＿桌桌桌＿桌＿椅＿＿＿＿＿＿＿＿＿＿椅＿桌桌桌＿桌＿椅＿牆",
+		"牆＿＿＿桌＿＿桌桌＿＿＿＿＿＿＿＿＿＿＿＿＿＿桌桌＿桌桌＿＿＿牆",
+		"牆＿椅＿＿桌桌桌桌＿椅＿＿＿＿＿＿＿＿＿＿椅＿桌＿桌桌桌＿椅＿牆",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿嗇",
+		"爿＿＿＿椅＿椅＿椅＿＿＿＿＿＿＿＿＿＿＿＿＿＿椅＿椅＿椅＿＿＿牆",
+		"嗇＿＿＿＿＿＿＿＿＿＿花盆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿牆",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿牆",
+		"爿嗇牆牆牆爿嗇牆牆牆牆牆牆牆牆嗇門牆牆牆牆爿嗇牆牆牆牆牆牆爿嗇牆"
+	],
+	"map0001-5": [
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿",
+		"牆＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿＿"
+	]
+}
 
 func _log(msg):
 	var f = File.new()
@@ -55,6 +125,7 @@ func _ready():
 	_log("WebSocketServer listening on ws://127.0.0.1:%d" % LISTEN_PORT)
 	get_tree().connect("idle_frame", self, "_on_idle_frame")
 	set_process(true)
+	set_physics_process(true)
 
 func _gen_token(prefix):
 	randomize()
@@ -69,26 +140,54 @@ func _on_idle_frame():
 		_held_actions["ui_accept"] = 2
 		_log("idle_frame: triggered ui_accept for esc_hint_wait")
 
+func _physics_process(_delta):
+	if _pull_locked and not Input.is_action_pressed("ui_alt"):
+		Input.action_press("ui_alt")
+
 func _process(_delta):
 	if _server != null and _server.is_listening():
 		_server.poll()
 
+	var gmap_ev = Global.game_map if Global != null else null
+	if gmap_ev != null and is_instance_valid(gmap_ev) and gmap_ev.is_any_event_running():
+		_event_running_frames += 1
+	else:
+		_event_running_frames = 0
+
 	_tick_held_actions()
 	_sync_pull_lock_guard()
+	_poll_sound_effects()
 
-	if _pending_push_frames > 0 or _pending_settle_max > 0:
-		if _pending_push_frames > 0:
-			_pending_push_frames -= 1
-		if _pending_settle_max > 0:
-			_pending_settle_max -= 1
-		if _pending_push_frames == 0:
-			var mi = _get_mode_info()
-			if mi.mode == "transition" and mi.reason == "player_busy" and _pending_settle_max > 0:
-				return
-			_pending_settle_max = 0
+	if _settle_active:
+		var gmap_s = Global.game_map if Global != null else null
+		if not _saw_push_anim and gmap_s != null and is_instance_valid(gmap_s) and gmap_s.player != null and is_instance_valid(gmap_s.player):
+			for pc_s in gmap_s.player.get_children():
+				var pcn = str(pc_s.name)
+				if pcn == "Push" or pcn.begins_with("@Push@"):
+					_saw_push_anim = true
+					break
+		if _settle_max_frames > 0:
+			_settle_max_frames -= 1
+		if _settle_min_frames > 0:
+			_settle_min_frames -= 1
+			return
+		var inputs_busy = (not _held_actions.empty()) or _pending_pull_check > 0 or _pending_idle_accept
+		var mi = _get_mode_info()
+		if not inputs_busy and not mi.stale:
+			_settle_stable_frames += 1
+		else:
+			_settle_stable_frames = 0
+		var cutscene_ready = (mi.mode == "cutscene" and _settle_max_frames <= 55)
+		if _settle_stable_frames >= 2 or cutscene_ready or _settle_max_frames <= 0:
+			_last_settled_action = _settle_action
+			_settle_active = false
+			_settle_action = ""
+			_settle_stable_frames = 0
 			_last_push_ms = OS.get_ticks_msec()
 			_maybe_push_state(true)
-			return
+			_last_settled_action = ""
+			_saw_push_anim = false
+		return
 
 	var now = OS.get_ticks_msec()
 	if now - _last_push_ms >= _push_interval_ms:
@@ -123,9 +222,21 @@ func _set_pull_lock(locked):
 	if locked == _pull_locked:
 		return
 	_pull_locked = locked
+	if not locked:
+		Input.action_release("ui_alt")
 	_emit_action_event("ui_alt", locked)
 
 func _sync_pull_lock_guard():
+	if _pending_pull_check > 0:
+		_pending_pull_check -= 1
+		if _pending_pull_check == 0 and _pull_locked:
+			var gmap_p = Global.game_map if Global != null else null
+			if gmap_p != null and is_instance_valid(gmap_p) and gmap_p.player != null and is_instance_valid(gmap_p.player):
+				if not bool(gmap_p.player.is_pull_locking_event):
+					_set_pull_lock(false)
+					_pull_failed_flag = true
+					if not _settle_active:
+						_maybe_push_state(true)
 	if not _pull_locked:
 		return
 	if not Global.player_status.get("has_push_power", false):
@@ -134,6 +245,51 @@ func _sync_pull_lock_guard():
 	var cur_mode = _get_mode_info().mode
 	if cur_mode != "map_explore" and cur_mode != "transition":
 		_set_pull_lock(false)
+		return
+	if _pending_pull_check == 0:
+		var gmap_sync = Global.game_map if Global != null else null
+		if gmap_sync != null and is_instance_valid(gmap_sync) and gmap_sync.player != null and is_instance_valid(gmap_sync.player):
+			if not bool(gmap_sync.player.is_pull_locking_event):
+				_set_pull_lock(false)
+				_pull_auto_unlocked_flag = true
+
+func _is_noisy_se(se_name):
+	var lo = se_name.to_lower()
+	for p in ["type_default", "walk_", "step_", "footstep", "cursor", "select", "ui_", "hover", "text_"]:
+		if lo.find(p) >= 0:
+			return true
+	return false
+
+func _record_se_node(node):
+	if not is_instance_valid(node):
+		return
+	var iid = node.get_instance_id()
+	if _seen_se_ids.has(iid):
+		return
+	var st = node.get("stream")
+	if st == null or str(st.resource_path) == "":
+		return
+	if _seen_se_ids.size() > 128:
+		_seen_se_ids.clear()
+	_seen_se_ids[iid] = true
+	var sname = str(st.resource_path).get_file().get_basename()
+	if sname == "" or _is_noisy_se(sname):
+		return
+	if _recent_se_queue.size() < 6 and not _recent_se_queue.has(sname):
+		_recent_se_queue.append(sname)
+
+func _poll_sound_effects():
+	if Sound == null:
+		return
+	if Sound.get("SE_layer") != null and is_instance_valid(Sound.SE_layer):
+		for se in Sound.SE_layer.get_children():
+			_record_se_node(se)
+	for ev in get_tree().get_nodes_in_group("events"):
+		if not is_instance_valid(ev) or not ev.existing:
+			continue
+		for c in ev.get_children():
+			if str(c.name).find("PositionSE") >= 0:
+				_record_se_node(c)
 
 func _on_client_connected(id, _protocol):
 	_log("client_connected id=%d" % id)
@@ -290,10 +446,24 @@ func _get_mode_info():
 
 	var gmap = Global.game_map if Global != null else null
 	if gmap != null and is_instance_valid(gmap):
-		if gmap.is_any_event_running():
-			return {"mode": "cutscene", "reason": "event_running", "stale": true}
 		var player = gmap.player
+		if player != null and is_instance_valid(player) and Global.get_game_condition("被巨人抓住中"):
+			if player.isCooldowning():
+				return {"mode": "transition", "reason": "player_busy", "stale": true}
+			return {"mode": "map_explore", "reason": "", "stale": false}
+		if gmap.is_any_event_running():
+			if _event_running_frames >= 4:
+				return {"mode": "cutscene", "reason": "event_running", "stale": true}
+			return {"mode": "transition", "reason": "event_check", "stale": true}
+		if Global.get_game_condition("安度藥水教學中"):
+			return {"mode": "tutorial_ctrl_z", "reason": "", "stale": false}
+		if Global.get_game_condition("四目頭盔教學中") and not Global.get_game_condition("頭盔他分裂"):
+			return {"mode": "tutorial_split", "reason": "", "stale": false}
 		if player != null and is_instance_valid(player):
+			if Global.get_game_condition("落下中"):
+				if player.isCooldowning():
+					return {"mode": "transition", "reason": "player_busy", "stale": true}
+				return {"mode": "map_explore", "reason": "", "stale": false}
 			if not player.can_move() or player.isMoving() or player.isCooldowning():
 				return {"mode": "transition", "reason": "player_busy", "stale": true}
 			return {"mode": "map_explore", "reason": "", "stale": false}
@@ -321,18 +491,28 @@ func _build_available_actions(mode_info):
 	if mode == "dialogue_wait":
 		actions.append({"action": "accept", "label": "继续对话", "desc": "确认 ▼ 并推进当前对白。", "params": {}})
 		return actions
+	if mode == "tutorial_ctrl_z":
+		actions.append({"action": "undo", "label": "回溯", "desc": "按下 Ctrl+Z 触发安度药水教学。", "params": {}})
+		actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
+		return actions
+	if mode == "tutorial_split":
+		actions.append({"action": "split", "label": "拆字", "desc": "按下 Tab 触发四目头盔教学。", "params": {}})
+		actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
+		return actions
 	if mode == "map_explore":
-		actions.append({"action": "move", "label": "转身或移动", "desc": "向指定方向转身或前进一步（若朝向不同则先转身）。", "params": {
+		actions.append({"action": "move", "label": "转身或移动", "desc": "向指定方向转身或前进一步；若与当前 facing 不同，本次仅原地转身不位移（批量移动请多算 1 步）。", "params": {
 			"direction": {"type": "enum", "values": ["up", "down", "left", "right"]}
 		}})
-		actions.append({"action": "accept", "label": "交互", "desc": "与面前的文字或物体交互。", "params": {}})
+		actions.append({"action": "accept", "label": "交互", "desc": "与紧邻面前 1 格（self.facing_char）的文字或物体交互；不可隔着空位「＿」触发。", "params": {}})
 		if Global.player_status.get("has_backspace_power", false):
-			actions.append({"action": "backspace", "label": "删字", "desc": "使用杜尔之剑删除面前的文字。", "params": {}})
+			actions.append({"action": "backspace", "label": "删字", "desc": "使用杜尔之剑删除紧邻面前 1 格（self.facing_char）的文字；不可隔空删除。", "params": {}})
 		if Global.player_status.get("has_push_power", false):
 			if _pull_locked:
 				actions.append({"action": "pull_unlock", "label": "松开拉字", "desc": "释放 ui_alt，结束拉字锁定。", "params": {}})
 			else:
-				actions.append({"action": "pull_lock", "label": "锁定拉字", "desc": "持续按住 ui_alt，锁定面前可拉动的文字；随后可分步调用 move 拉动，完成后调用 pull_unlock。", "params": {}})
+				actions.append({"action": "pull_lock", "label": "锁定拉字", "desc": "持续按住 ui_alt，锁定紧邻面前 1 格可拉动的文字（不可隔空）；随后可分步 move 拉动，完成后 pull_unlock。", "params": {}})
+		if Global.player_status.get("has_split_power", false):
+			actions.append({"action": "split", "label": "拆字", "desc": "使用四目头盔拆分文字（Tab）。", "params": {}})
 		if Global.player_status.get("has_ctrl_z_power", false):
 			actions.append({"action": "undo", "label": "回溯", "desc": "使用安度药水重置当前动作（Ctrl+Z）。", "params": {}})
 		actions.append({"action": "menu", "label": "打开菜单", "desc": "打开 Esc 暂停与提示菜单。", "params": {}})
@@ -346,6 +526,13 @@ func _color_hex(c):
 	if typeof(c) != TYPE_COLOR:
 		return "#ffffff"
 	return "#%02x%02x%02x" % [int(round(c.r * 255.0)), int(round(c.g * 255.0)), int(round(c.b * 255.0))]
+
+func _is_occluded(occluders, wx_px, wy_px, target_z):
+	var pt = Vector2(wx_px, wy_px)
+	for occ in occluders:
+		if occ.z >= target_z and occ.rect.has_point(pt):
+			return true
+	return false
 
 func _build_world_state(mode_info):
 	var world = {
@@ -363,12 +550,21 @@ func _build_world_state(mode_info):
 		var opts = ["開始冒險", "繼續冒險", "調整設定", "願望清單"] if has_save else ["開始冒險", "調整設定", "願望清單"]
 		if Global.no_steam and opts.size() > 0 and opts[opts.size() - 1] == "願望清單":
 			opts.pop_back()
-		world["ui"] = {
+		var ui_t = {
 			"kind": mode_info.mode,
 			"options": opts,
 			"selected_index": int(cur.get("now_option_index")) if cur.get("now_option_index") != null else 0,
 			"setting_index": int(cur.get("now_setting_index")) if cur.get("now_setting_index") != null else 0
 		}
+		if mode_info.mode == "title_settings":
+			ui_t["settings"] = {
+				"bgm_volume": int(Sound.bgm_volume_level) if Sound != null else 2,
+				"se_volume": int(Sound.se_volume_level) if Sound != null else 2,
+				"light_level": int(Global.settings.get("light_level", 2)) if Global != null and typeof(Global.get("settings")) == TYPE_DICTIONARY else 2,
+				"fullscreen": OS.window_fullscreen,
+				"simplified": bool(Global.get("is_simplified")) if Global != null else false
+			}
+		world["ui"] = ui_t
 		return world
 
 	if EscMenu != null and EscMenu.is_open:
@@ -380,10 +576,21 @@ func _build_world_state(mode_info):
 					ht += str(ch.get("text"))
 			if ht != "":
 				hint_nodes.append(ht)
+		var ctrl_hints = []
+		if Global.player_status.get("has_backspace_power", false):
+			ctrl_hints.append("刪字(backspace)")
+		if Global.player_status.get("has_push_power", false):
+			ctrl_hints.append("推字/組字(move)" if Global.player_status.get("has_split_power", false) else "推字(move)")
+			ctrl_hints.append("拉字(pull_lock+move)")
+		if Global.player_status.get("has_split_power", false):
+			ctrl_hints.append("拆字(split)")
+		if Global.player_status.get("has_ctrl_z_power", false):
+			ctrl_hints.append("重置/回溯(undo)")
 		world["ui"] = {
 			"kind": mode_info.mode,
 			"murmur": str(EscMenu.murmur_text),
 			"revealed_hints": hint_nodes,
+			"controls_hint": ctrl_hints,
 			"selected_index": int(EscMenu.now_select_index),
 			"options": ["想找個提示", "繼續冒險", "離開遊戲"]
 		}
@@ -431,47 +638,220 @@ func _build_world_state(mode_info):
 				row_chars.append("＿")
 			grid_arr.append(row_chars)
 
-		# Visual-only annotations: color anomalies, rotation, typed/dialog-end tags
+		# Collect active black ProxyTexture occluders (e.g. 遮 / 遮牆 / 遮2 / 遮3 hiding unrevealed dark areas)
+		var occluders = []
+		for oev in get_tree().get_nodes_in_group("events"):
+			if not is_instance_valid(oev) or not oev.existing or not oev.is_visible_in_tree():
+				continue
+			if oev.modulate.a < 0.5 or str(oev.text) != "":
+				continue
+			for och in oev.get_children():
+				if och is Sprite and och.is_visible_in_tree() and och.modulate.a >= 0.5 and och.texture is ProxyTexture:
+					var tsz = och.texture.get_size()
+					var rw = (tsz.x if tsz.x > 0 else 1.0) * abs(och.scale.x)
+					var rh = (tsz.y if tsz.y > 0 else 1.0) * abs(och.scale.y)
+					if rw >= 30.0 and rh >= 30.0:
+						var orig = och.global_position - (Vector2(rw, rh) * 0.5 if och.centered else Vector2.ZERO)
+						occluders.append({"rect": Rect2(orig, Vector2(rw, rh)), "z": int(oev.z_index)})
+
+		# Pass 0: Static PNG background character layer (for maps with pre-rendered text-art sprites)
+		var bg_key = str(Global.now_map_name)
+		if STATIC_BG_GRIDS.has(bg_key):
+			var bg_rows = STATIC_BG_GRIDS[bg_key]
+			for gy in range(vp_h):
+				var wy = vp_y + gy
+				if wy >= 0 and wy < bg_rows.size():
+					var brow = bg_rows[wy]
+					for gx in range(vp_w):
+						var wx = vp_x + gx
+						if wx >= 0 and wx < brow.length():
+							var bch = brow.substr(wx, 1)
+							if bch != "＿" and not _is_occluded(occluders, (wx + 0.5) * cell_w, (wy + 0.5) * cell_h, 0):
+								grid_arr[gy][gx] = bch
+
+		# Visual-only annotations: standalone decorative WordSprites (buildings/signs/trees) + interactive events + TopLayer fixed text
 		# STRICTLY DO NOT read gmap.sentence_rules or unrevealed event commands/conditions!
 		var styled = []
+		var glowing = []
+		var active_anims = []
+		var top_layer = gmap.get_node("TopLayer") if gmap.has_node("TopLayer") else null
+
+		# Pass 1: Standalone decorative & animated WordSprites (e.g. 鐵舖/食堂/樹, falling-dialog*) not owned by Event nodes
+		for ws in get_tree().get_nodes_in_group("word_sprite"):
+			if not is_instance_valid(ws) or not ws.is_visible_in_tree():
+				continue
+			if ws.modulate.a <= 0.01:
+				continue
+			if not gmap.is_a_parent_of(ws):
+				continue
+			var par = ws.get_parent()
+			if par != null and par.is_in_group("events") and ws.name == "WordSprite":
+				continue
+			if par != null and par is CanvasItem and par.modulate.a <= 0.01:
+				continue
+			if top_layer != null and top_layer.is_a_parent_of(ws):
+				continue
+			var wtxt = str(ws.get("text")) if ws.get("text") != null else ""
+			if wtxt == "":
+				continue
+			var wpos = gmap.world_to_map(ws.global_position)
+			var base_wx = int(wpos.x)
+			var base_wy = int(wpos.y)
+			var wly = base_wy - vp_y
+			if wly < 0 or wly >= vp_h:
+				continue
+			var wcol = _color_hex(ws.get("text_color")) if ws.get("text_color") != null else "#ffffff"
+			for ci in range(wtxt.length()):
+				var ch = wtxt.substr(ci, 1)
+				if ch == "＿" or ch == " " or ch == "　":
+					continue
+				var cwx = base_wx + ci
+				var wlx = cwx - vp_x
+				if wlx < 0 or wlx >= vp_w:
+					continue
+				if _is_occluded(occluders, (cwx + 0.5) * cell_w, (base_wy + 0.5) * cell_h, int(ws.z_index)):
+					continue
+				grid_arr[wly][wlx] = ch
+				if wcol != "#ffffff":
+					styled.append({
+						"x": cwx,
+						"y": base_wy,
+						"char": ch,
+						"color": wcol,
+						"rotation": 0,
+						"typed": false,
+						"dialog_end": false
+					})
+
+		# Pass 2: Interactive map events (NPCs, doors, pushable/deletable words, typed dialogue)
+		var top_off_x = int(round(top_layer.offset.x / cell_w)) if top_layer != null else 0
+		var top_off_y = int(round(top_layer.offset.y / cell_h)) if top_layer != null else 0
+		var typed_rows = {}
+		var helmet_overlays = []
+		var moving_entities = []
+		var dmap_e = {2: "down", 4: "left", 6: "right", 8: "up"}
 		for ev in get_tree().get_nodes_in_group("events"):
-			if not is_instance_valid(ev) or not ev.existing or not ev.visible:
+			if not is_instance_valid(ev) or not ev.existing or not ev.is_visible_in_tree():
 				continue
 			if ev.modulate.a <= 0.01:
 				continue
-			if gmap.has_node("TopLayer") and gmap.get_node("TopLayer").is_a_parent_of(ev):
-				continue
-			var pos = ev.nowPos
-			if not vp_rect.has_point(pos):
-				continue
-			var lx = int(pos.x) - vp_x
-			var ly = int(pos.y) - vp_y
-			if ev.text and ly >= 0 and ly < vp_h and lx >= 0 and lx < vp_w:
-				grid_arr[ly][lx] = str(ev.text)
-			var col = "#ffffff"
-			if ev.has_node("WordSprite"):
-				var ws = ev.get_node("WordSprite")
-				if ws.get("text_color") != null:
-					col = _color_hex(ws.get("text_color"))
-			var rot = int(ev.get("center_rotation")) if ev.get("center_rotation") != null else 0
+			var is_top = (top_layer != null and top_layer.is_a_parent_of(ev))
 			var is_typed = ev.is_in_group("typed")
 			var is_end = ev.is_in_group("dialog-end-icon")
-			if col != "#ffffff" or rot != 0 or is_typed or is_end:
-				styled.append({
-					"x": int(pos.x),
-					"y": int(pos.y),
-					"char": str(ev.text),
+			var pos = ev.nowPos
+			var lx = (int(pos.x) + top_off_x) if is_top else (int(pos.x) - vp_x)
+			var ly = (int(pos.y) + top_off_y) if is_top else (int(pos.y) - vp_y)
+			if ly < 0 or ly >= vp_h or lx < 0 or lx >= vp_w:
+				continue
+			if not is_top and not is_typed and not is_end:
+				if _is_occluded(occluders, (int(pos.x) + 0.5) * cell_w, (int(pos.y) + 0.5) * cell_h, int(ev.z_index)):
+					continue
+			if ev.text:
+				grid_arr[ly][lx] = str(ev.text)
+			var col = "#ffffff"
+			var eff_alpha = float(ev.modulate.a)
+			if ev.has_node("WordSprite"):
+				var ews = ev.get_node("WordSprite")
+				eff_alpha *= float(ews.modulate.a)
+				if ews.get("text_color") != null:
+					col = _color_hex(ews.get("text_color"))
+			var rot = int(ev.get("center_rotation")) if ev.get("center_rotation") != null else 0
+			var is_glowing = false
+			if ev.has_node("loop_light") and ev.get_node("loop_light").is_visible_in_tree():
+				is_glowing = true
+			elif ev.has_node("LoopLight") and ev.get_node("LoopLight").is_visible_in_tree():
+				is_glowing = true
+			var is_translucent = (eff_alpha > 0.01 and eff_alpha < 0.95)
+			var anim_tag = ""
+			if bool(ev.get("has_sprite_animation")) and ev.has_node("WordSprite"):
+				var awst = ev.get_node("WordSprite").texture
+				if awst != null and awst.resource_path != "":
+					anim_tag = awst.resource_path.get_file().get_basename()
+				else:
+					anim_tag = "sprite_animation"
+			elif ev.has_node("Helmet"):
+				var hnode = ev.get_node("Helmet")
+				if is_instance_valid(hnode) and hnode.is_visible_in_tree():
+					var htex = hnode.get("texture")
+					var hpath = str(htex.resource_path) if htex != null else ""
+					var hframe = int(hnode.get("frame")) if hnode.get("frame") != null else 0
+					if hpath.find("helmet_unzip") >= 0:
+						anim_tag = "helmet_unzip"
+						if hframe >= 18:
+							grid_arr[ly][lx] = "人"
+							helmet_overlays.append({"lx": lx, "ly": ly, "char": "人"})
+							if ly + 1 < vp_h:
+								grid_arr[ly + 1][lx] = "也"
+								helmet_overlays.append({"lx": lx, "ly": ly + 1, "char": "也"})
+						else:
+							grid_arr[ly][lx] = "他"
+					elif hpath.find("helmet_zip") >= 0:
+						anim_tag = "helmet_zip"
+						if hframe >= 24:
+							grid_arr[ly][lx] = "他"
+							helmet_overlays.append({"lx": lx, "ly": ly, "char": "他"})
+						else:
+							grid_arr[ly][lx] = "人"
+							if ly + 1 < vp_h:
+								grid_arr[ly + 1][lx] = "也"
+					else:
+						anim_tag = "helmet_zip"
+			if is_typed and ev.text and not is_end:
+				if not typed_rows.has(ly):
+					typed_rows[ly] = {}
+				typed_rows[ly][lx] = str(ev.text)
+			if col != "#ffffff" or rot != 0 or is_typed or is_end or is_glowing or is_translucent or anim_tag != "":
+				var cell_ch = str(ev.text) if ev.text else str(grid_arr[ly][lx])
+				var cell_meta = {
+					"x": vp_x + lx,
+					"y": vp_y + ly,
+					"char": cell_ch,
 					"color": col,
 					"rotation": rot,
 					"typed": is_typed,
 					"dialog_end": is_end
+				}
+				if is_glowing:
+					cell_meta["glow"] = true
+					glowing.append({"x": vp_x + lx, "y": vp_y + ly, "char": cell_ch})
+				if is_translucent:
+					cell_meta["opacity"] = stepify(eff_alpha, 0.05)
+				if anim_tag != "":
+					cell_meta["sprite_anim"] = anim_tag
+					active_anims.append({"x": vp_x + lx, "y": vp_y + ly, "char": cell_ch, "anim": anim_tag})
+				styled.append(cell_meta)
+			# Dynamic child WordSprite nodes attached to events (e.g. jail guard floating speech)
+			for ec in ev.get_children():
+				if not is_instance_valid(ec) or ec.name == "WordSprite" or not (ec is Node2D) or not ec.is_visible_in_tree():
+					continue
+				if ec.get("text") != null and str(ec.get("text")) != "":
+					var cwx = int(round((ev.position.x + ec.position.x - cell_w * 0.5) / cell_w))
+					var cwy = int(round((ev.position.y + ec.position.y - cell_h * 0.5) / cell_h))
+					var clx = cwx - vp_x
+					var cly = cwy - vp_y
+					if cly >= 0 and cly < vp_h and clx >= 0 and clx < vp_w:
+						grid_arr[cly][clx] = str(ec.get("text"))
+			# Moving NPC / enemy facing & state
+			if not is_typed and not is_end and ev.text and (ev.isMoving() or (ev.get("move_speed") != null and int(ev.get("move_speed")) > 0 and ev.get("loop_move_route") != null and str(ev.get("loop_move_route")) != "")):
+				moving_entities.append({
+					"x": vp_x + lx,
+					"y": vp_y + ly,
+					"char": str(ev.text),
+					"facing": dmap_e.get(int(ev.direction), "down"),
+					"moving": bool(ev.isMoving())
 				})
 
+		# Pass 3: Player (render as human-visible 「我」, or 「你」 in end_credit_scene)
 		if gmap.player != null and is_instance_valid(gmap.player) and vp_rect.has_point(gmap.player.nowPos):
 			var plx = int(gmap.player.nowPos.x) - vp_x
 			var ply = int(gmap.player.nowPos.y) - vp_y
 			if ply >= 0 and ply < vp_h and plx >= 0 and plx < vp_w:
-				grid_arr[ply][plx] = "Ｍ"
+				var pch = "我"
+				if gmap.player.has_node("WordSprite"):
+					var pws = gmap.player.get_node("WordSprite")
+					if pws.visible and str(pws.text) != "":
+						pch = str(pws.text)
+				grid_arr[ply][plx] = pch
 
 		var rows = []
 		for r in grid_arr:
@@ -482,8 +862,34 @@ func _build_world_state(mode_info):
 		world["grid_rows"] = rows
 		world["grid_size"] = {"width": vp_w, "height": vp_h}
 		world["viewport"] = {"x": vp_x, "y": vp_y, "width": vp_w, "height": vp_h}
+		world["map_bounds"] = {"x": bx, "y": by, "width": bw, "height": bh}
+		if typed_rows.size() > 0:
+			for ho in helmet_overlays:
+				var hly = int(ho["ly"])
+				var hlx = int(ho["lx"])
+				if typed_rows.has(hly) and not typed_rows[hly].has(hlx):
+					typed_rows[hly][hlx] = str(ho["char"])
+			var ys = typed_rows.keys()
+			ys.sort()
+			var dlines = []
+			for ty in ys:
+				var xs = typed_rows[ty].keys()
+				xs.sort()
+				var dline = ""
+				for tx in xs:
+					dline += typed_rows[ty][tx]
+				if dline != "":
+					dlines.append(dline)
+			if dlines.size() > 0:
+				world["dialogue_text"] = PoolStringArray(dlines).join("\n")
 		if styled.size() > 0:
 			world["styled_cells"] = styled
+		if glowing.size() > 0:
+			world["glowing_cells"] = glowing
+		if active_anims.size() > 0:
+			world["sprite_animations"] = active_anims
+		if moving_entities.size() > 0:
+			world["moving_entities"] = moving_entities
 
 		# EffectLayer visible hint boxes clipped to viewport
 		if gmap.has_node("EffectLayer"):
@@ -505,12 +911,102 @@ func _build_world_state(mode_info):
 			if hints.size() > 0:
 				world["visual_hints"] = hints
 
-		world["sentence_legal_playing"] = gmap.has_played_sentence_legal_animation()
+		var legal_playing = gmap.has_played_sentence_legal_animation()
+		world["sentence_legal_playing"] = legal_playing
+		if legal_playing and gmap.has_node("SentenceLegal"):
+			var sl = gmap.get_node("SentenceLegal")
+			var sx = int(round(sl.position.x / cell_w))
+			var sy = int(round(sl.position.y / cell_h))
+			var sw = 1
+			var sh = 1
+			if sl.has_node("r"):
+				sw = int(max(1, round(sl.get_node("r").position.x / cell_w)))
+			if sl.has_node("b"):
+				sh = int(max(1, round(sl.get_node("b").position.y / cell_h)))
+			var legal_chars = ""
+			for ry in range(sy, sy + sh):
+				var lry = ry - vp_y
+				if lry >= 0 and lry < vp_h:
+					for rx in range(sx, sx + sw):
+						var lrx = rx - vp_x
+						if lrx >= 0 and lrx < vp_w:
+							var lch = str(grid_arr[lry][lrx])
+							if lch != "＿" and lch != " ":
+								legal_chars += lch
+			world["sentence_legal_rect"] = {"x": sx, "y": sy, "w": sw, "h": sh, "text": legal_chars}
 		world["dialogue_waiting"] = (Typewriter != null and Typewriter.is_running() and Typewriter.wait_for_accept)
+
+		var shaking = false
+		if gmap.player != null and is_instance_valid(gmap.player) and gmap.player.has_node("Camera"):
+			var cam_s = gmap.player.get_node("Camera")
+			var tsf = cam_s.get("total_shake_frame")
+			var nsf = cam_s.get("now_shake_frame")
+			if tsf != null and float(tsf) > 0.0 and (nsf == null or float(nsf) <= float(tsf)):
+				shaking = true
+		if UI != null and UI.has_node("ShakeEffect") and UI.get_node("ShakeEffect").visible:
+			shaking = true
+		if shaking:
+			world["screen_shake"] = true
+		if UI != null and bool(UI.get("is_esc_hint_active")):
+			world["esc_hint_visible"] = true
+
+		# Backspace fail animation detection (nosword / Backspace_fail child on player)
+		if gmap.player != null and is_instance_valid(gmap.player):
+			for pc in gmap.player.get_children():
+				if str(pc.name).begins_with("Backspace_fail") or str(pc.name).find("Backspace_fail") >= 0:
+					world["backspace_failed"] = true
+					break
+
+		# Story text highlight animation (MainMap.play_text_highlight_animation -> Light.tscn children)
+		var hl_cells = []
+		var hl_chars = ""
+		for mc in gmap.get_children():
+			if not is_instance_valid(mc) or not (mc is Node2D) or not mc.is_visible_in_tree():
+				continue
+			var mn = str(mc.name)
+			if mn == "Light" or mn.begins_with("@Light@"):
+				var hlx = int(floor(mc.position.x / cell_w))
+				var hly = int(floor(mc.position.y / cell_h))
+				var lhx = hlx - vp_x
+				var lhy = hly - vp_y
+				if lhy >= 0 and lhy < vp_h and lhx >= 0 and lhx < vp_w:
+					hl_cells.append({"x": hlx, "y": hly})
+					var hch = str(grid_arr[lhy][lhx])
+					if hch != "＿" and hch != " ":
+						hl_chars += hch
+		if hl_cells.size() > 0:
+			world["highlight_cells"] = hl_cells
+			if hl_chars != "":
+				world["highlight_text"] = hl_chars
+
+		# Ending cutscene VideoPlayer, falling background, eye opening, dark vignette, ground type & save hint
+		if gmap.has_node("VideoPlayer"):
+			var vpl = gmap.get_node("VideoPlayer")
+			if vpl.visible and vpl.is_playing():
+				world["ending_video_playing"] = true
+				world["ending_video_time"] = stepify(float(vpl.stream_position), 0.5)
+		if gmap.has_node("falling") and gmap.get_node("falling").visible:
+			world["falling_animation"] = true
+		if gmap.has_node("slime_cave_eye") and gmap.get_node("slime_cave_eye").visible:
+			world["eye_opening"] = true
+		if gmap.has_node("Dark") and gmap.get_node("Dark").visible:
+			world["dark_vignette"] = true
+		var wtype = str(gmap.get("walk_type")) if gmap.get("walk_type") != null else ""
+		if wtype != "":
+			world["ground_type"] = wtype
+		if UI != null and UI.has_node("上下橫條/提示區/存檔提示/AnimationPlayer"):
+			if UI.get_node("上下橫條/提示區/存檔提示/AnimationPlayer").is_playing():
+				world["save_hint_visible"] = true
+		if UI != null and UI.has_node("FadePanel") and UI.get_node("FadePanel").visible:
+			world["screen_fade"] = true
+		if UI != null and UI.has_node("ScreenEffect2") and UI.get_node("ScreenEffect2").visible:
+			world["screen_whirl"] = true
+	if Sound != null and Sound.get("BGM") != null and is_instance_valid(Sound.BGM) and Sound.BGM.playing and str(Sound.get("current_bgm_path")) != "":
+		world["bgm"] = str(Sound.current_bgm_path).get_file().get_basename()
 
 	return world
 
-func _build_self_public():
+func _build_self_public(world = null):
 	var pub = {
 		"powers": {
 			"backspace": bool(Global.player_status.get("has_backspace_power", false)),
@@ -523,9 +1019,26 @@ func _build_self_public():
 	if gmap != null and is_instance_valid(gmap) and gmap.player != null and is_instance_valid(gmap.player):
 		var p = gmap.player
 		var dmap = {2: "down", 4: "left", 6: "right", 8: "up"}
+		var facing = dmap.get(int(p.direction), "down")
 		pub["position"] = {"x": int(p.nowPos.x), "y": int(p.nowPos.y)}
-		pub["facing"] = dmap.get(int(p.direction), "down")
+		pub["facing"] = facing
 		pub["pulling"] = bool(p.is_pull_locking_event)
+		if pub["pulling"] and p.get("pulling_event") != null and is_instance_valid(p.pulling_event):
+			var pe = p.pulling_event
+			pub["pulling_target"] = {"x": int(pe.nowPos.x), "y": int(pe.nowPos.y), "char": str(pe.text)}
+		var dvec = {"down": Vector2(0, 1), "up": Vector2(0, -1), "left": Vector2(-1, 0), "right": Vector2(1, 0)}.get(facing, Vector2(0, 1))
+		var front_world = Vector2(int(p.nowPos.x) + int(dvec.x), int(p.nowPos.y) + int(dvec.y))
+		if not gmap.is_in_bound(front_world):
+			pub["facing_out_of_bounds"] = true
+		elif typeof(world) == TYPE_DICTIONARY and world.has("grid_rows") and world.has("viewport"):
+			var vp = world["viewport"]
+			var flx = int(front_world.x) - int(vp.get("x", 0))
+			var fly = int(front_world.y) - int(vp.get("y", 0))
+			var grows = world["grid_rows"]
+			if fly >= 0 and fly < grows.size():
+				var frow = str(grows[fly])
+				if flx >= 0 and flx < frow.length():
+					pub["facing_char"] = frow.substr(flx, 1)
 	return pub
 
 func _collect_diff_events(world, pub):
@@ -548,6 +1061,114 @@ func _collect_diff_events(world, pub):
 			evs.append({"kind": "power_changed", "urgency": "interrupt", "trust": "system", "text": "能力变化: %s=%s" % [k, str(bool(powers[k]))], "data": {"power": k, "enabled": bool(powers[k])}})
 	_prev_powers = powers.duplicate()
 
+	var cur_shake = bool(world.get("screen_shake", false))
+	if cur_shake and not _prev_shake:
+		evs.append({"kind": "screen_shake", "urgency": "background", "trust": "system", "text": "画面发生震动", "data": {"active": true}})
+	_prev_shake = cur_shake
+
+	var cur_legal = bool(world.get("sentence_legal_playing", false))
+	if cur_legal and not _prev_sentence_legal:
+		var lrect = world.get("sentence_legal_rect", {})
+		var ltxt = str(lrect.get("text", "")) if typeof(lrect) == TYPE_DICTIONARY else ""
+		var lmsg = ("改句/解谜生效！「%s」" % ltxt) if ltxt != "" else "改句/解谜生效！触发合法句子闪光与音效"
+		evs.append({"kind": "sentence_legal", "urgency": "interrupt", "trust": "system", "text": lmsg, "data": lrect})
+	_prev_sentence_legal = cur_legal
+
+	var cur_esc_hint = bool(world.get("esc_hint_visible", false))
+	if cur_esc_hint and not _prev_esc_hint:
+		evs.append({"kind": "esc_hint", "urgency": "background", "trust": "system", "text": "屏幕提示：按 menu (Esc) 停下来思考/查看提示", "data": {"visible": true}})
+	_prev_esc_hint = cur_esc_hint
+
+	var cur_bf = bool(world.get("backspace_failed", false))
+	if cur_bf and not _prev_backspace_fail:
+		evs.append({"kind": "backspace_failed", "urgency": "background", "trust": "system", "text": "挥剑删字失败：面前文字不可删除", "data": {"facing_char": pub.get("facing_char", "")}})
+	_prev_backspace_fail = cur_bf
+
+	if _pull_failed_flag:
+		_pull_failed_flag = false
+		evs.append({"kind": "pull_failed", "urgency": "background", "trust": "system", "text": "拉字失败：面前没有可拉动的文字", "data": {"facing_char": pub.get("facing_char", "")}})
+
+	if _pull_auto_unlocked_flag:
+		_pull_auto_unlocked_flag = false
+		evs.append({"kind": "pull_unlocked", "urgency": "background", "trust": "system", "text": "拉字锁定已自动解除（侧移或触发事件导致脱锁）", "data": {"pulling": false}})
+
+	if _last_settled_action == "accept" and cur_mode == "map_explore" and str(pub.get("facing_char", "")) == "＿" and evs.empty():
+		evs.append({"kind": "accept_empty", "urgency": "background", "trust": "system", "text": "面前 1 格为空位「＿」，交互无反应（交互仅对紧邻 1 格生效，请走近一格再按 accept）", "data": {"facing_char": "＿"}})
+
+	if _last_settled_action == "backspace" and cur_mode == "map_explore" and not cur_bf and str(pub.get("facing_char", "")) in ["＿", ""] and evs.empty():
+		evs.append({"kind": "backspace_empty", "urgency": "background", "trust": "system", "text": "面前 1 格为空位「＿」，挥剑删字无目标（请紧贴目标至距离 1 格）", "data": {"facing_char": "＿"}})
+
+	if _last_settled_action == "move" and cur_mode == "map_explore" and _action_before_mode == "map_explore" and _action_before_pos != null and pub.has("position"):
+		var cur_p = pub["position"]
+		var cur_f = str(pub.get("facing", ""))
+		if int(cur_p.x) == int(_action_before_pos.x) and int(cur_p.y) == int(_action_before_pos.y) and cur_f == _action_before_facing:
+			if Global != null and Global.get_game_condition("被巨人抓住中"):
+				evs.append({"kind": "struggled", "urgency": "background", "trust": "system", "text": "用力挣扎了一下（被巨人抓住中）", "data": {"direction": cur_f}})
+			elif _saw_push_anim:
+				evs.append({"kind": "word_pushed", "urgency": "background", "trust": "system", "text": "向 %s 推动了文字" % cur_f, "data": {"direction": cur_f}})
+			else:
+				var dvec_b = {"down": Vector2(0, 1), "up": Vector2(0, -1), "left": Vector2(-1, 0), "right": Vector2(1, 0)}.get(cur_f, Vector2.ZERO)
+				var tx = int(cur_p.x) + int(dvec_b.x)
+				var ty = int(cur_p.y) + int(dvec_b.y)
+				var bpos = {"x": tx, "y": ty}
+				var fc_b = str(pub.get("facing_char", ""))
+				if bool(pub.get("facing_out_of_bounds", false)):
+					evs.append({"kind": "move_blocked", "urgency": "background", "trust": "system", "text": "已到达地图边界，无法向 %s 继续前进" % cur_f, "data": {"reason": "map_boundary", "direction": cur_f, "blocked_pos": bpos}})
+				elif fc_b == "＿" or fc_b == "":
+					evs.append({"kind": "move_blocked", "urgency": "background", "trust": "system", "text": "向 %s 移动受阻：(%d,%d) 存在不可见阻挡/空气墙" % [cur_f, tx, ty], "data": {"reason": "invisible_wall", "direction": cur_f, "blocked_pos": bpos}})
+				else:
+					evs.append({"kind": "move_blocked", "urgency": "background", "trust": "system", "text": "向 %s 移动受阻：被「%s」挡住" % [cur_f, fc_b], "data": {"reason": "obstacle", "direction": cur_f, "blocked_pos": bpos, "facing_char": fc_b}})
+
+	var cur_glow_sig = to_json(world.get("glowing_cells", []))
+	if cur_glow_sig != "[]" and cur_glow_sig != _prev_glow_sig:
+		var gcells = world.get("glowing_cells", [])
+		var gchars = ""
+		for gc in gcells:
+			gchars += str(gc.get("char", ""))
+		evs.append({"kind": "glow_appeared", "urgency": "background", "trust": "system", "text": "画面出现发光文字：「%s」" % gchars, "data": {"chars": gchars, "cells": gcells}})
+	_prev_glow_sig = cur_glow_sig
+
+	var cur_hl_sig = to_json(world.get("highlight_cells", []))
+	if cur_hl_sig != "[]" and cur_hl_sig != _prev_highlight_sig:
+		var htxt = str(world.get("highlight_text", ""))
+		var hmsg = ("画面高亮提示：「%s」" % htxt) if htxt != "" else "画面出现文字高亮提示"
+		evs.append({"kind": "text_highlight", "urgency": "background", "trust": "system", "text": hmsg, "data": {"text": htxt, "cells": world.get("highlight_cells", [])}})
+	_prev_highlight_sig = cur_hl_sig
+
+	var cur_evid = bool(world.get("ending_video_playing", false))
+	if cur_evid and not _prev_ending_video:
+		evs.append({"kind": "ending_video", "urgency": "background", "trust": "system", "text": "结局动画开始播放", "data": {"playing": true}})
+	_prev_ending_video = cur_evid
+
+	var cur_eye = bool(world.get("eye_opening", false))
+	if cur_eye and not _prev_eye_opening:
+		evs.append({"kind": "eye_opening", "urgency": "background", "trust": "system", "text": "黑暗中缓缓睁开双眼", "data": {"visible": true}})
+	_prev_eye_opening = cur_eye
+
+	var cur_save = bool(world.get("save_hint_visible", false))
+	if cur_save and not _prev_save_hint:
+		evs.append({"kind": "game_saved", "urgency": "background", "trust": "system", "text": "游戏已自动存档", "data": {"saved": true}})
+	_prev_save_hint = cur_save
+
+	var cur_sa_sig = to_json(world.get("sprite_animations", []))
+	if cur_sa_sig != "[]" and cur_sa_sig != _prev_sprite_anim_sig:
+		var sa_list = world.get("sprite_animations", [])
+		evs.append({"kind": "sprite_animation", "urgency": "background", "trust": "system", "text": "触发精灵动画演出 (%d)" % sa_list.size(), "data": {"animations": sa_list}})
+	_prev_sprite_anim_sig = cur_sa_sig
+
+	var cur_bgm = str(world.get("bgm", ""))
+	if cur_bgm != _prev_bgm:
+		if cur_bgm != "":
+			evs.append({"kind": "bgm_changed", "urgency": "background", "trust": "system", "text": "背景音乐：《%s》" % cur_bgm, "data": {"bgm": cur_bgm}})
+		elif _prev_bgm != "":
+			evs.append({"kind": "bgm_changed", "urgency": "background", "trust": "system", "text": "背景音乐停止", "data": {"bgm": ""}})
+	_prev_bgm = cur_bgm
+
+	if _recent_se_queue.size() > 0:
+		var se_list = _recent_se_queue.duplicate()
+		_recent_se_queue.clear()
+		evs.append({"kind": "sound_effect", "urgency": "background", "trust": "system", "text": "听到音效: %s" % PoolStringArray(se_list).join(", "), "data": {"sounds": se_list}})
+
 	if pub.has("position"):
 		_prev_pos = pub.position.duplicate()
 	if pub.has("facing"):
@@ -559,13 +1180,15 @@ func _maybe_push_state(force):
 		return
 	var mode_info = _get_mode_info()
 	var world = _build_world_state(mode_info)
-	var pub = _build_self_public()
+	var pub = _build_self_public(world)
 	var sig = to_json({"w": world, "p": pub})
-	if not force and sig == _last_state_sig:
+	if not force and sig == _last_state_sig and _recent_se_queue.empty():
 		return
 	_last_state_sig = sig
 	var diff_evs = _collect_diff_events(world, pub)
 	_frame_id += 1
+	if diff_evs.size() > 0:
+		_last_critical_frame_id = _frame_id
 	var actions = _build_available_actions(mode_info)
 	for id in _peers.keys():
 		var info = _peers[id]
@@ -588,7 +1211,7 @@ func _push_frame_to_peer(id, _force):
 		return
 	var mode_info = _get_mode_info()
 	var world = _build_world_state(mode_info)
-	var pub = _build_self_public()
+	var pub = _build_self_public(world)
 	if _frame_id == 0:
 		_frame_id = 1
 	_last_state_sig = to_json({"w": world, "p": pub})
@@ -618,8 +1241,9 @@ func _handle_action(id, msg):
 		_send_json(id, dup_ack)
 		return
 	if msg.has("frame_id") and typeof(msg.get("frame_id")) in [TYPE_INT, TYPE_REAL]:
-		if int(msg.get("frame_id")) != _frame_id:
-			_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Expected frame_id=%d" % _frame_id})
+		var req_fid = int(msg.get("frame_id"))
+		if req_fid < _last_critical_frame_id:
+			_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Mode/map changed at frame_id=%d (got %d)" % [_last_critical_frame_id, req_fid]})
 			return
 	var action = str(msg.get("action", ""))
 	var params = msg.get("params", {})
@@ -689,15 +1313,24 @@ func _handle_action(id, msg):
 		"pull_lock":
 			if Global.player_status.get("has_push_power", false):
 				_set_pull_lock(true)
+				_pending_pull_check = 4
 				ok = true
 			else:
 				err_code = "illegal_action"
 				detail = "push/pull power not unlocked"
 		"pull_unlock":
+			_pending_pull_check = 0
 			_set_pull_lock(false)
 			ok = true
+		"split":
+			if Global.player_status.get("has_split_power", false) or Global.get_game_condition("四目頭盔教學中"):
+				_tap_action("ui_tab")
+				ok = true
+			else:
+				err_code = "illegal_action"
+				detail = "split power not unlocked"
 		"undo":
-			if Global.player_status.get("has_ctrl_z_power", false):
+			if Global.player_status.get("has_ctrl_z_power", false) or Global.get_game_condition("安度藥水教學中"):
 				_emit_action_event("ui_ctrl", true)
 				_emit_action_event("ui_z", true)
 				_held_actions["ui_ctrl"] = 3
@@ -726,5 +1359,18 @@ func _handle_action(id, msg):
 		if action == "wait":
 			_maybe_push_state(true)
 		else:
-			_pending_push_frames = 3
-			_pending_settle_max = 24
+			_action_before_mode = mode_info.mode
+			_action_before_pos = null
+			_action_before_facing = ""
+			var gmap_a = Global.game_map if Global != null else null
+			if gmap_a != null and is_instance_valid(gmap_a) and gmap_a.player != null and is_instance_valid(gmap_a.player):
+				var pa = gmap_a.player
+				var dmap_a = {2: "down", 4: "left", 6: "right", 8: "up"}
+				_action_before_pos = {"x": int(pa.nowPos.x), "y": int(pa.nowPos.y)}
+				_action_before_facing = dmap_a.get(int(pa.direction), "down")
+			_saw_push_anim = false
+			_settle_active = true
+			_settle_action = action
+			_settle_min_frames = 5 if action == "pull_lock" else 4
+			_settle_max_frames = 75
+			_settle_stable_frames = 0
