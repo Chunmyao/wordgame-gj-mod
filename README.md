@@ -68,7 +68,7 @@
 - 鉴权方式：`Authorization: Bearer <token>`（首次启动自动生成并保存至本地 `mcp_token.txt`，**切勿提交至 Git**）
 - 旁观与指挥台：`http://127.0.0.1:8782`（支持暂停/继续 AI、下发单次或持久指令、实时思考流、导入/导出 JSON/JSONL 回放）
 
-## 当前进展（v0.1.0）
+## 当前进展（v0.1.1）
 
 - [x] Steam《文字游戏：第零章》本地安装目录与 `.pck` 体检（Godot 3.3.2，未加密，原生包含 `WebSocketServer`）
 - [x] `tools/unpack_and_decompile.py`：全部 35 个 `.gdc` 零报错反编译至本地 `dump/`
@@ -78,5 +78,6 @@
 - [x] 纯语义网页旁观与人类指挥台 `wordgame_spectator_web.py`（兼容 `mcp_http_gateway.py` 侧链与 JSONL 流式录制/回放）
 - [x] **无记忆 AI 实机完整通关 `0-1` → `0-19-2`**：覆盖推/拉/删/拆字、史莱姆洞窟、牢房谜题、`EscMenu` 提示与离开确认、标题四项设置及简繁即时切换、结局动画字幕同步与致谢页二维码 10×10 占位显示
 - [x] 去除全部硬编码本机路径（日志默认 `user://gj_bridge.log`，支持 `GJ_LOG_PATH` 覆盖）
+- [x] **v0.1.1 流畅度与输入补齐**：`GameJackBridge.gd` 推帧从 `120/450ms` 提频至 `33/66ms`；观战网页改为增量 DOM diff + rAF 合帧、移除持续动画与毛玻璃、思考流上限 50 条；新增 `.gitattributes` 强制 `.bat/.ps1` 为 CRLF；补齐 `toggle_lang`（简繁切换 / `X`）、`save`（`Ctrl+S`）、`move.dash`（`ui_shift` 跑步）、`skip_dialogue`（`ui_skip` 快进对白）及观战页顶栏「简/繁」按钮
 
 > **免责声明**：本项目仅为外部协议桥接适配器，**不包含**游戏本体、资源文件或反编译产物（`dump/`）。请前往 Steam 获取免费的 [《文字遊戲：第零章》](https://store.steampowered.com/app/1507970/_/)。
