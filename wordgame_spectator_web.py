@@ -168,7 +168,7 @@ HTML_PAGE = r"""<!doctype html>
   }
   .board-wrap.shaking {
     border-color: rgba(251,191,36,.75);
-    animation: boardShake .18s linear infinite;
+    animation: boardShake .18s linear 4;
   }
   @keyframes boardShake {
     0% { transform: translate(0, 0); }
@@ -256,16 +256,11 @@ HTML_PAGE = r"""<!doctype html>
   }
   .cell.typed { text-shadow: 0 0 6px rgba(255,255,255,.22); }
   .cell.glow {
-    color: #fef08a; background: rgba(250,204,21,.16);
-    box-shadow: 0 0 12px rgba(250,204,21,.7), inset 0 0 6px rgba(254,240,138,.45);
-    animation: glowPulse 1.3s ease-in-out infinite;
-  }
-  @keyframes glowPulse {
-    0%, 100% { box-shadow: 0 0 8px rgba(250,204,21,.45), inset 0 0 4px rgba(254,240,138,.3); }
-    50% { box-shadow: 0 0 16px rgba(250,204,21,.95), inset 0 0 8px rgba(254,240,138,.65); }
+    color: #fef08a; background: rgba(250,204,21,.18);
+    box-shadow: 0 0 10px rgba(250,204,21,.65), inset 0 0 5px rgba(254,240,138,.4);
   }
   .cell.dialog-end {
-    color: #fbbf24 !important; animation: blink 1s steps(2, start) infinite;
+    color: #fbbf24 !important; animation: blink 1s steps(2, start) 4;
   }
   @keyframes blink { 50% { opacity: .25; } }
 
@@ -277,9 +272,9 @@ HTML_PAGE = r"""<!doctype html>
   .legal-box {
     position: absolute; pointer-events: none;
     border: 2px solid #fde047; background: rgba(250,204,21,.22);
-    box-shadow: 0 0 18px rgba(250,204,21,.65), inset 0 0 12px rgba(250,204,21,.35);
+    box-shadow: 0 0 14px rgba(250,204,21,.55), inset 0 0 8px rgba(250,204,21,.3);
     border-radius: 5px; box-sizing: border-box;
-    animation: legalPulse .7s ease-in-out infinite;
+    animation: legalPulse .7s ease-in-out 2;
   }
   @keyframes legalPulse {
     0%, 100% { opacity: 1; transform: scale(1); }
@@ -320,7 +315,7 @@ HTML_PAGE = r"""<!doctype html>
   .json-drawer {
     display: none; flex-direction: column;
     position: absolute; left: 8px; right: 8px; bottom: 8px; height: min(46%, 240px);
-    background: rgba(6, 9, 15, 0.96); backdrop-filter: blur(8px);
+    background: rgba(6, 9, 15, 0.98);
     border: 1px solid var(--border-strong); border-radius: 9px;
     box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55); z-index: 20; overflow: hidden;
   }
@@ -433,7 +428,7 @@ HTML_PAGE = r"""<!doctype html>
 
   .modal-backdrop {
     display: none; position: fixed; inset: 0; z-index: 60;
-    background: rgba(3, 5, 10, 0.72); backdrop-filter: blur(5px);
+    background: rgba(3, 5, 10, 0.82);
     align-items: center; justify-content: center; padding: 16px;
   }
   .modal-backdrop.open { display: flex; }
@@ -936,7 +931,7 @@ function addFeed(cls, meta, body, intent = '', execText = '', sameIntent = false
   }
   div.innerHTML = html;
   feed.prepend(div);
-  while (feed.children.length > 120) feed.removeChild(feed.lastChild);
+  while (feed.children.length > 50) feed.removeChild(feed.lastChild);
 }
 
 async function togglePause() {
@@ -1003,7 +998,37 @@ async function loadSample() {
   }
 }
 
+let lastRenderedFrame = null;
+let lastUiOptionsHtml = '';
+let lastEvListHtml = '';
+let pendingFrame = null;
+let renderRafId = 0;
+const gridCache = {
+  mode: '',
+  width: 0,
+  height: 0,
+  cells: [],
+  overlayEl: null,
+  lastOverlayHtml: '',
+  lastNonGridHtml: '',
+};
+
+function scheduleRenderFrame(frame) {
+  pendingFrame = frame;
+  if (!renderRafId) {
+    renderRafId = requestAnimationFrame(() => {
+      renderRafId = 0;
+      if (pendingFrame) {
+        const f = pendingFrame;
+        pendingFrame = null;
+        renderFrame(f);
+      }
+    });
+  }
+}
+
 function renderFrame(f) {
+  lastRenderedFrame = f;
   const w = f.world || {};
   const sp = (f.self || {}).public || {};
   const pw = sp.powers || {};
@@ -1011,7 +1036,10 @@ function renderFrame(f) {
 
   document.getElementById('frameMeta').textContent =
     `frame ${f.frame_id ?? '-'} · mode ${mode}${w.stale ? ' (transition)' : ''} · scene ${w.scene || '-'}`;
-  document.getElementById('rawJson').textContent = JSON.stringify(f, null, 2);
+  const rawDrawer = document.getElementById('rawJsonDrawer');
+  if (rawDrawer && rawDrawer.classList.contains('open')) {
+    document.getElementById('rawJson').textContent = JSON.stringify(f, null, 2);
+  }
 
   document.getElementById('stMap').textContent = w.map_name || '-';
   document.getElementById('stSec').textContent = w.section_name || '-';
@@ -1052,9 +1080,13 @@ function renderFrame(f) {
     document.getElementById('uiTitle').textContent = `界面菜单 (${ui.kind || mode})`;
     const opts = Array.isArray(ui.options) ? ui.options : [];
     const sel = Number(ui.selected_index ?? -1);
-    document.getElementById('uiOptions').innerHTML = opts.map((o, i) =>
+    const uiOptsHtml = opts.map((o, i) =>
       `<span class="chip ${i === sel ? 'sel' : ''}">${i === sel ? '▶ ' : ''}${esc(o)}</span>`
     ).join('');
+    if (uiOptsHtml !== lastUiOptionsHtml) {
+      document.getElementById('uiOptions').innerHTML = uiOptsHtml;
+      lastUiOptionsHtml = uiOptsHtml;
+    }
     const murmurEl = document.getElementById('uiMurmur');
     if (ui.murmur) {
       murmurEl.style.display = 'block';
@@ -1078,15 +1110,39 @@ function renderFrame(f) {
     uiArea.style.display = 'none';
   }
 
-  // Grid rendering
+  // Grid rendering (incremental DOM diff)
   const rows = Array.isArray(w.grid_rows) ? w.grid_rows : [];
   const stage = document.getElementById('gridStage');
   if (rows.length) {
     const height = (w.grid_size && w.grid_size.height) || rows.length;
     const width = (w.grid_size && w.grid_size.width) || Array.from(rows[0]).length || 32;
-    stage.style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
-    stage.style.gridTemplateRows = `repeat(${height}, minmax(0, 1fr))`;
-    stage.style.aspectRatio = `${width} / ${height}`;
+    if (gridCache.mode !== 'grid' || gridCache.width !== width || gridCache.height !== height) {
+      stage.style.gridTemplateColumns = `repeat(${width}, minmax(0, 1fr))`;
+      stage.style.gridTemplateRows = `repeat(${height}, minmax(0, 1fr))`;
+      stage.style.aspectRatio = `${width} / ${height}`;
+      stage.textContent = '';
+      const frag = document.createDocumentFragment();
+      const cells = new Array(width * height);
+      for (let i = 0; i < width * height; i++) {
+        const el = document.createElement('div');
+        el.className = 'cell empty';
+        const textNode = document.createTextNode('·');
+        el.appendChild(textNode);
+        frag.appendChild(el);
+        cells[i] = { el, textNode, dirEl: null, ch: '·', cls: 'cell empty', style: '', tip: '', arrow: '' };
+      }
+      const overlayEl = document.createElement('div');
+      overlayEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
+      frag.appendChild(overlayEl);
+      stage.appendChild(frag);
+      gridCache.mode = 'grid';
+      gridCache.width = width;
+      gridCache.height = height;
+      gridCache.cells = cells;
+      gridCache.overlayEl = overlayEl;
+      gridCache.lastOverlayHtml = '';
+      gridCache.lastNonGridHtml = '';
+    }
 
     const styledMap = new Map();
     if (Array.isArray(w.styled_cells)) {
@@ -1100,51 +1156,86 @@ function renderFrame(f) {
     const px = sp.position ? sp.position.x : -999;
     const py = sp.position ? sp.position.y : -999;
     const arrow = DIR_ARROW[sp.facing] || '';
+    const cells = gridCache.cells;
 
-    const parts = [];
+    let idx = 0;
     for (let y = 0; y < height; y++) {
       const chars = Array.from(rows[y] || '');
-      for (let x = 0; x < width; x++) {
+      for (let x = 0; x < width; x++, idx++) {
         const wx = vpX + x;
         const wy = vpY + y;
         const ch = chars[x] ?? '＿';
-        const key = `${wx},${wy}`;
-        const sc = styledMap.get(key);
+        const sc = styledMap.size ? styledMap.get(`${wx},${wy}`) : undefined;
         const hasPlayerPos = (px !== null && py !== null);
         const isPlayer = hasPlayerPos ? (wx === px && wy === py) : (ch === 'Ｍ');
         const isEmpty = !isPlayer && (ch === '＿' || ch === ' ' || ch === '');
 
-        const classes = ['cell'];
-        if (isEmpty) classes.push('empty');
+        let cls = 'cell';
+        if (isEmpty) cls += ' empty';
         if (isPlayer) {
-          classes.push('player');
-          if (sp.pulling) classes.push('pulling');
+          cls += sp.pulling ? ' player pulling' : ' player';
         }
-        if (sc && sc.typed) classes.push('typed');
-        if (sc && sc.glow) classes.push('glow');
-        if (sc && sc.dialog_end) classes.push('dialog-end');
+        if (sc) {
+          if (sc.typed) cls += ' typed';
+          if (sc.glow) cls += ' glow';
+          if (sc.dialog_end) cls += ' dialog-end';
+        }
 
-        const styles = [];
-        if (sc && typeof sc.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(sc.color) && sc.color.toLowerCase() !== '#ffffff' && !isPlayer) {
-          styles.push(`color:${sc.color}`);
-        }
-        if (sc && sc.rotation) {
-          styles.push(`transform:rotate(${Number(sc.rotation)}deg)`);
-        }
-        if (sc && typeof sc.opacity === 'number' && !isPlayer) {
-          styles.push(`opacity:${sc.opacity}`);
+        let styleText = '';
+        if (sc) {
+          if (typeof sc.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(sc.color) && sc.color.toLowerCase() !== '#ffffff' && !isPlayer) {
+            styleText += `color:${sc.color};`;
+          }
+          if (sc.rotation) {
+            styleText += `transform:rotate(${Number(sc.rotation)}deg);`;
+          }
+          if (typeof sc.opacity === 'number' && !isPlayer) {
+            styleText += `opacity:${sc.opacity};`;
+          }
         }
 
         const playerCh = (ch === 'Ｍ' || ch === '＿' || ch === ' ' || ch === '') ? '我' : ch;
         const tip = isPlayer
           ? `玩家 ${playerCh} (${wx},${wy}) 朝向 ${sp.facing || '-'}`
           : `(${wx},${wy}) ${ch}${sc ? ` [${sc.color}${sc.typed ? ' typed' : ''}${sc.glow ? ' glow' : ''}${typeof sc.opacity === 'number' ? ' α=' + sc.opacity : ''}]` : ''}`;
-        const displayCh = isEmpty ? '·' : (isPlayer ? esc(playerCh) : esc(ch));
-        const dirHtml = isPlayer && arrow ? `<span class="dir-tag">${arrow}</span>` : '';
-        parts.push(`<div class="${classes.join(' ')}" style="${styles.join(';')}" title="${esc(tip)}">${displayCh}${dirHtml}</div>`);
+        const displayCh = isEmpty ? '·' : (isPlayer ? playerCh : ch);
+        const dirArrow = (isPlayer && arrow) ? arrow : '';
+
+        const c = cells[idx];
+        if (c.cls !== cls) {
+          c.el.className = cls;
+          c.cls = cls;
+        }
+        if (c.style !== styleText) {
+          c.el.style.cssText = styleText;
+          c.style = styleText;
+        }
+        if (c.ch !== displayCh) {
+          c.textNode.nodeValue = displayCh;
+          c.ch = displayCh;
+        }
+        if (c.arrow !== dirArrow) {
+          if (dirArrow) {
+            if (!c.dirEl) {
+              c.dirEl = document.createElement('span');
+              c.dirEl.className = 'dir-tag';
+              c.el.appendChild(c.dirEl);
+            }
+            c.dirEl.textContent = dirArrow;
+          } else if (c.dirEl) {
+            c.el.removeChild(c.dirEl);
+            c.dirEl = null;
+          }
+          c.arrow = dirArrow;
+        }
+        if (c.tip !== tip) {
+          c.el.title = tip;
+          c.tip = tip;
+        }
       }
     }
 
+    const overlayParts = [];
     // Visual hints overlay (already drawn on screen)
     if (Array.isArray(w.visual_hints)) {
       for (const h of w.visual_hints) {
@@ -1152,7 +1243,7 @@ function renderFrame(f) {
         const top = ((h.y - vpY) / height) * 100;
         const ww = (h.w / width) * 100;
         const hh = (h.h / height) * 100;
-        parts.push(`<div class="hint-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%"></div>`);
+        overlayParts.push(`<div class="hint-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%"></div>`);
       }
     }
     // SentenceLegal positive feedback glow box
@@ -1162,7 +1253,7 @@ function renderFrame(f) {
       const top = ((lr.y - vpY) / height) * 100;
       const ww = (lr.w / width) * 100;
       const hh = (lr.h / height) * 100;
-      parts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="改句/解谜生效"></div>`);
+      overlayParts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="改句/解谜生效"></div>`);
     }
     // Story text highlight cells
     if (Array.isArray(w.highlight_cells)) {
@@ -1171,48 +1262,64 @@ function renderFrame(f) {
         const top = ((hc.y - vpY) / height) * 100;
         const ww = (1 / width) * 100;
         const hh = (1 / height) * 100;
-        parts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="画面文字高亮"></div>`);
+        overlayParts.push(`<div class="legal-box" style="left:${left}%;top:${top}%;width:${ww}%;height:${hh}%" title="画面文字高亮"></div>`);
       }
     }
-    stage.innerHTML = parts.join('');
-  } else if (ui && Array.isArray(ui.options) && ui.options.length) {
-    stage.style.gridTemplateColumns = '1fr';
-    stage.style.gridTemplateRows = '1fr';
-    stage.style.aspectRatio = '32 / 18';
-    const sel = Number(ui.selected_index ?? -1);
-    const itemsHtml = ui.options.map((o, i) =>
-      `<div style="padding:10px 24px;border-radius:8px;font-size:20px;letter-spacing:2px;${i === sel ? 'background:rgba(122,162,247,.18);color:#fff;border:1px solid rgba(122,162,247,.55);font-weight:700;' : 'color:var(--muted);'}">${i === sel ? '▶ ' : '&nbsp;&nbsp;'}${esc(o)}</div>`
-    ).join('');
-    stage.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;height:100%">
-      <div style="font-size:12px;color:var(--muted);letter-spacing:1px">${esc(ui.kind || mode)}</div>
-      ${itemsHtml}
-    </div>`;
-  } else if (w.ending_video_playing) {
-    stage.style.gridTemplateColumns = '1fr';
-    stage.style.gridTemplateRows = '1fr';
-    stage.style.aspectRatio = '32 / 18';
-    const cap = w.ending_video_caption || w.dialogue_text || '（画面播放中…）';
-    stage.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:100%;height:100%;padding:28px;text-align:center">
-      <div style="font-size:13px;color:var(--warn);font-family:var(--mono)">🎬 结局动画 (${esc(w.ending_video_time ?? 0)}s)</div>
-      <div style="font-size:20px;line-height:1.65;color:#f8fafc;white-space:pre-wrap;max-width:85%">${esc(cap)}</div>
-    </div>`;
+    const overlayHtml = overlayParts.join('');
+    if (overlayHtml !== gridCache.lastOverlayHtml) {
+      gridCache.overlayEl.innerHTML = overlayHtml;
+      gridCache.lastOverlayHtml = overlayHtml;
+    }
   } else {
-    stage.style.gridTemplateColumns = '1fr';
-    stage.style.gridTemplateRows = '1fr';
-    stage.style.aspectRatio = '32 / 18';
-    stage.innerHTML = `<div style="display:grid;place-items:center;color:var(--muted);font-size:13px">当前场景 (${esc(w.scene || mode)}) 无汉字地图网格</div>`;
+    let nonGridMode = 'empty';
+    let nonGridHtml = '';
+    if (ui && Array.isArray(ui.options) && ui.options.length) {
+      nonGridMode = 'ui';
+      const sel = Number(ui.selected_index ?? -1);
+      const itemsHtml = ui.options.map((o, i) =>
+        `<div style="padding:10px 24px;border-radius:8px;font-size:20px;letter-spacing:2px;${i === sel ? 'background:rgba(122,162,247,.18);color:#fff;border:1px solid rgba(122,162,247,.55);font-weight:700;' : 'color:var(--muted);'}">${i === sel ? '▶ ' : '&nbsp;&nbsp;'}${esc(o)}</div>`
+      ).join('');
+      nonGridHtml = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;height:100%">
+        <div style="font-size:12px;color:var(--muted);letter-spacing:1px">${esc(ui.kind || mode)}</div>
+        ${itemsHtml}
+      </div>`;
+    } else if (w.ending_video_playing) {
+      nonGridMode = 'ending';
+      const cap = w.ending_video_caption || w.dialogue_text || '（画面播放中…）';
+      nonGridHtml = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:100%;height:100%;padding:28px;text-align:center">
+        <div style="font-size:13px;color:var(--warn);font-family:var(--mono)">🎬 结局动画 (${esc(w.ending_video_time ?? 0)}s)</div>
+        <div style="font-size:20px;line-height:1.65;color:#f8fafc;white-space:pre-wrap;max-width:85%">${esc(cap)}</div>
+      </div>`;
+    } else {
+      nonGridHtml = `<div style="display:grid;place-items:center;color:var(--muted);font-size:13px">当前场景 (${esc(w.scene || mode)}) 无汉字地图网格</div>`;
+    }
+    if (gridCache.mode !== nonGridMode || gridCache.lastNonGridHtml !== nonGridHtml) {
+      stage.style.gridTemplateColumns = '1fr';
+      stage.style.gridTemplateRows = '1fr';
+      stage.style.aspectRatio = '32 / 18';
+      stage.innerHTML = nonGridHtml;
+      gridCache.mode = nonGridMode;
+      gridCache.width = 0;
+      gridCache.height = 0;
+      gridCache.cells = [];
+      gridCache.overlayEl = null;
+      gridCache.lastOverlayHtml = '';
+      gridCache.lastNonGridHtml = nonGridHtml;
+    }
   }
 
   // Events (always keep bar visible to prevent bottom layout jump)
   const evs = Array.isArray(f.events) ? f.events : [];
   const evList = document.getElementById('eventsList');
-  if (evs.length) {
-    evList.innerHTML = evs.map(e => {
-      const txt = e.text ? `${e.kind}: ${e.text}` : `${e.kind}: ${JSON.stringify(e.data || {})}`;
-      return `<span class="chip ev" title="${esc(txt)}">${esc(txt)}</span>`;
-    }).join('');
-  } else {
-    evList.innerHTML = '<span class="ev-empty">本帧无增量事件</span>';
+  const evHtml = evs.length
+    ? evs.map(e => {
+        const txt = e.text ? `${e.kind}: ${e.text}` : `${e.kind}: ${JSON.stringify(e.data || {})}`;
+        return `<span class="chip ev" title="${esc(txt)}">${esc(txt)}</span>`;
+      }).join('')
+    : '<span class="ev-empty">本帧无增量事件</span>';
+  if (evHtml !== lastEvListHtml) {
+    evList.innerHTML = evHtml;
+    lastEvListHtml = evHtml;
   }
 }
 
@@ -1389,10 +1496,14 @@ function toggleRawJson(force) {
   const open = typeof force === 'boolean' ? force : !drawer.classList.contains('open');
   drawer.classList.toggle('open', open);
   btn.classList.toggle('active', open);
+  if (open && (lastRenderedFrame || liveLatestFrame)) {
+    document.getElementById('rawJson').textContent = JSON.stringify(lastRenderedFrame || liveLatestFrame, null, 2);
+  }
 }
 
 function copyRawJson() {
-  const txt = document.getElementById('rawJson').textContent || '{}';
+  const src = lastRenderedFrame || liveLatestFrame;
+  const txt = src ? JSON.stringify(src, null, 2) : (document.getElementById('rawJson').textContent || '{}');
   const btn = document.getElementById('btnCopyJson');
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard.writeText(txt).then(() => {
@@ -1729,7 +1840,7 @@ function openAiModal() {
   selectAiTab(aiTab);
   refreshAiConfig();
   if (aiStatusTimer) clearInterval(aiStatusTimer);
-  aiStatusTimer = setInterval(refreshDriverStatus, 2000);
+  aiStatusTimer = setInterval(() => { if (!document.hidden) refreshDriverStatus(); }, 5000);
 }
 
 function closeAiModal() {
@@ -1786,7 +1897,7 @@ es.onmessage = (ev) => {
       slider.max = String(Math.max(0, replayFrames.length - 1));
       slider.value = String(replayIdx);
     } else if (!replayMode) {
-      renderFrame(msg.frame);
+      scheduleRenderFrame(msg.frame);
     }
   } else if (msg.type === 'thought' && msg.data) {
     if (replayMode && !replayImported) {
