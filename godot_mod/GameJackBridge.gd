@@ -460,6 +460,9 @@ func _get_mode_info():
 			return {"mode": "dialogue_wait", "reason": "", "stale": false}
 		return {"mode": "dialogue_typing", "reason": "typewriter_running", "stale": true}
 
+	if InputSystem != null and bool(InputSystem.get("is_lock")):
+		return {"mode": "transition", "reason": "input_locked", "stale": true}
+
 	var gmap = Global.game_map if Global != null else null
 	if gmap != null and is_instance_valid(gmap):
 		var player = gmap.player
@@ -1426,10 +1429,8 @@ func _handle_action(id, msg):
 				detail = "split power not unlocked"
 		"undo":
 			if Global.player_status.get("has_ctrl_z_power", false) or Global.get_game_condition("安度藥水教學中"):
-				_emit_action_event("ui_ctrl", true)
-				_emit_action_event("ui_z", true)
-				_held_actions["ui_ctrl"] = 3
-				_held_actions["ui_z"] = 3
+				_tap_action("ui_ctrl")
+				_tap_action("ui_z")
 				ok = true
 			else:
 				err_code = "illegal_action"
