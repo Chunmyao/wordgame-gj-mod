@@ -591,7 +591,8 @@ func _build_available_actions(mode_info):
 			actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
 			return actions
 		actions.append({"action": "move", "label": "转身或移动", "desc": "向指定方向转身或前进一步；若与当前 facing 不同，本次仅原地转身不位移（批量移动请多算 1 步）。", "params": {
-			"direction": {"type": "enum", "values": ["up", "down", "left", "right"]}
+			"direction": {"type": "enum", "values": ["up", "down", "left", "right"]},
+			"dash": {"type": "bool", "optional": true, "desc": "可选：是否按住 ui_shift 跑步/冲刺（移速翻倍）。"}
 		}})
 		actions.append({"action": "accept", "label": "交互", "desc": "与紧邻面前 1 格（self.facing_char）的文字或物体交互；不可隔着空位「＿」触发。", "params": {}})
 		if Global.player_status.get("has_backspace_power", false):
@@ -610,6 +611,10 @@ func _build_available_actions(mode_info):
 			actions.append({"action": "toggle_lang", "label": "切换简繁", "desc": "触发 ui_translate (X) 即时切换简体/繁体中文。", "params": {}})
 		actions.append({"action": "menu", "label": "打开菜单", "desc": "打开 Esc 暂停与提示菜单。", "params": {}})
 		actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
+		return actions
+	if mode == "dialogue_typing":
+		actions.append({"action": "skip_dialogue", "label": "快进对白", "desc": "按住 ui_skip 快进/跳过当前打字机对白。", "params": {}})
+		actions.append({"action": "wait", "label": "等待", "desc": "保持等待对白显示完成。", "params": {}})
 		return actions
 	# Transition / typing / cutscene
 	actions.append({"action": "wait", "label": "等待", "desc": "当前正在演出或过渡中，请等待完成。", "params": {}})
@@ -1582,11 +1587,16 @@ func _handle_action(id, msg):
 		"move":
 			var dir = str(params.get("direction", ""))
 			if dir in ["up", "down", "left", "right"]:
+				if bool(params.get("dash", false)):
+					_tap_action("ui_shift", 6)
 				_tap_action("ui_" + dir, 4)
 				ok = true
 			else:
 				err_code = "invalid_params"
 				detail = "direction must be one of up/down/left/right"
+		"skip_dialogue":
+			_tap_action("ui_skip", 10)
+			ok = true
 		"backspace":
 			if Global.player_status.get("has_backspace_power", false):
 				_tap_action("ui_delete")
