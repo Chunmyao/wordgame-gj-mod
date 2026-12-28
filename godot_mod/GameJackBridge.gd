@@ -573,25 +573,52 @@ func _build_world_state(mode_info):
 				"selected_index": leave_idx
 			}
 			return world
+		if mode_info.mode == "title_settings":
+			var gs = Global.get("settings") if Global != null and typeof(Global.get("settings")) == TYPE_DICTIONARY else {}
+			var se_lv = int(clamp(int(gs.get("se_level", 2)), 0, 3))
+			var bgm_lv = int(clamp(int(gs.get("bgm_level", 2)), 0, 3))
+			var light_lv = int(clamp(int(gs.get("light_level", 1)), 0, 2))
+			var ts_on = int(clamp(int(gs.get("has_ts_mode", 0)), 0, 1))
+			var vol_labels = ["無", "弱", "中", "強"]
+			var light_labels = ["暗", "中", "亮"]
+			var ts_labels = ["關閉", "開啟"]
+			var raw_sidx = int(cur.get("now_setting_index")) if cur.get("now_setting_index") != null else 4
+			var hide_ts = bool(Global.get("is_steam_lang_zh")) if Global != null else false
+			var s_opts = [
+				"音效：%s" % vol_labels[se_lv],
+				"音樂：%s" % vol_labels[bgm_lv],
+				"亮度：%s" % light_labels[light_lv]
+			]
+			var mapped_sidx = raw_sidx
+			if not hide_ts:
+				s_opts.append("簡繁切換：%s" % ts_labels[ts_on])
+				s_opts.append("返回")
+			else:
+				s_opts.append("返回")
+				if raw_sidx >= 4:
+					mapped_sidx = 3
+			world["ui"] = {
+				"kind": "title_settings",
+				"options": s_opts,
+				"selected_index": int(clamp(mapped_sidx, 0, s_opts.size() - 1)),
+				"setting_index": raw_sidx,
+				"settings": {
+					"se_level": se_lv,
+					"bgm_level": bgm_lv,
+					"light_level": light_lv,
+					"simplified": use_sc_ui
+				}
+			}
+			return world
 		var has_save = cur.has_save_file()
 		var opts = ["開始冒險", "繼續冒險", "調整設定", "願望清單"] if has_save else ["開始冒險", "調整設定", "願望清單"]
 		if Global.no_steam and opts.size() > 0 and opts[opts.size() - 1] == "願望清單":
 			opts.pop_back()
-		var ui_t = {
+		world["ui"] = {
 			"kind": mode_info.mode,
 			"options": opts,
-			"selected_index": int(cur.get("now_option_index")) if cur.get("now_option_index") != null else 0,
-			"setting_index": int(cur.get("now_setting_index")) if cur.get("now_setting_index") != null else 0
+			"selected_index": int(cur.get("now_option_index")) if cur.get("now_option_index") != null else 0
 		}
-		if mode_info.mode == "title_settings":
-			ui_t["settings"] = {
-				"bgm_volume": int(Sound.bgm_volume_level) if Sound != null else 2,
-				"se_volume": int(Sound.se_volume_level) if Sound != null else 2,
-				"light_level": int(Global.settings.get("light_level", 2)) if Global != null and typeof(Global.get("settings")) == TYPE_DICTIONARY else 2,
-				"fullscreen": OS.window_fullscreen,
-				"simplified": use_sc_ui
-			}
-		world["ui"] = ui_t
 		return world
 
 	if EscMenu != null and EscMenu.is_open:
@@ -1245,8 +1272,11 @@ func _maybe_push_state(force):
 	_last_state_sig = sig
 	var diff_evs = _collect_diff_events(world, pub)
 	_frame_id += 1
-	if diff_evs.size() > 0:
-		_last_critical_frame_id = _frame_id
+	for dev in diff_evs:
+		var dk = str(dev.get("kind", ""))
+		if str(dev.get("urgency", "")) == "interrupt" or dk == "mode_changed" or dk == "map_changed" or dk == "power_unlocked":
+			_last_critical_frame_id = _frame_id
+			break
 	var actions = _build_available_actions(mode_info)
 	for id in _peers.keys():
 		var info = _peers[id]
@@ -1411,6 +1441,8 @@ func _handle_action(id, msg):
 		ack["error"] = err_code
 		ack["detail"] = detail
 	if action_id != "":
+		if _seen_action_ids.size() > 512:
+			_seen_action_ids.clear()
 		_seen_action_ids[action_id] = ack.duplicate()
 	_send_json(id, ack)
 	if ok:
