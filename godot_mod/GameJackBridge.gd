@@ -35,6 +35,7 @@ var _prev_backspace_fail = false
 var _prev_highlight_sig = ""
 var _prev_glow_sig = ""
 var _prev_ending_video = false
+var _prev_ending_cue_idx = -1
 var _prev_eye_opening = false
 var _prev_save_hint = false
 var _prev_sprite_anim_sig = ""
@@ -53,6 +54,21 @@ var _recent_se_queue = []
 var _seen_action_ids = {}
 
 const RULES_SUMMARY = "《文字游戏：第零章》：汉字网格解谜游戏。主角为「我」（致谢页为「你」，精确坐标见 self.position），空位为「＿」。方向使用 down(2)/left(4)/right(6)/up(8)。换向规则：向与当前 facing 不同的方向执行 move 时，第 1 次仅原地转身不位移，需多算 1 步 move 才能前进（例如朝左时向右走 3 格需 4 次 move(right)）。交互距离：accept/backspace/pull_lock 仅对紧邻面前 1 格（self.facing_char）生效，无法隔着空位「＿」交互，请先紧贴目标并确认 facing_char 非「＿」。画面中走动的单字（如镇民）是可面向按 accept 交谈、且会挡路的人物。仅包含人眼可见的字符、颜色、高亮与动画状态。"
+
+const ENDING_VIDEO_CUES = [
+	{"t": 0.0, "end": 7.4, "sc": "「继续往前走吧，看好你。」", "tc": "「繼續往前走吧，看好你。」"},
+	{"t": 12.5, "end": 15.0, "sc": "「怎么……」「我怎么会……」", "tc": "「怎麼……」「我怎麼會……」"},
+	{"t": 36.0, "end": 41.5, "sc": "「四千三百九十六号勇者，死了……？」\n黑暗之中，诗人抬起头，望向无尽虚空的深渊。", "tc": "「四千三百九十六號勇者，死了……？」\n黑暗之中，詩人抬起頭，望向無盡虛空的深淵。"},
+	{"t": 42.2, "end": 48.9, "sc": "贝克斯贝斯之剑、杜尔手套、四目头盔都不见了，\n空气里，弥漫着一股希望消蚀的气息。", "tc": "貝克斯貝斯之劍、杜爾手套、四目頭盔都不見了，\n空氣裡，瀰漫著一股希望消蝕的氣息。"},
+	{"t": 49.0, "end": 54.9, "sc": "「魔龙竟找到了勇者之村，」诗人喃喃自语：\n「还派来双头巨人，夺走勇者的三件圣器……」", "tc": "「魔龍竟找到了勇者之村，」詩人喃喃自語：\n「還派來雙頭巨人，奪走勇者的三件聖器……」"},
+	{"t": 58.0, "end": 62.9, "sc": "「四千三百九十六次征途，莫非只是一场空？」", "tc": "「四千三百九十六次征途，莫非只是一場空？」"},
+	{"t": 64.0, "end": 69.9, "sc": "一阵寒凉的风吹来，吹落诗人噙在眼里的一滴泪。", "tc": "一陣寒涼的風吹來，吹落詩人噙在眼裡的一滴淚。"},
+	{"t": 74.6, "end": 81.9, "sc": "「不！」诗人凝视泪珠里自己的倒影，接着说：\n「勇者的精神永远不会消失。不会！绝不！」", "tc": "「不！」詩人凝視淚珠裡自己的倒影，接著說：\n「勇者的精神永遠不會消失。不會！絕不！」"},
+	{"t": 82.9, "end": 89.5, "sc": "「识字勇者依然存在世上某个角落，」诗人说：\n「勇者之村外，肯定有继承勇者精神的识字者。」", "tc": "「識字勇者依然存在世上某個角落，」詩人說：\n「勇者之村外，肯定有繼承勇者精神的識字者。」"},
+	{"t": 90.5, "end": 99.0, "sc": "「他将夺回圣器、击溃魔龙、解救苍生。」\n「他，就是第四千三百九十七号勇者！」", "tc": "「他將奪回聖器、擊潰魔龍、解救蒼生。」\n「他，就是第四千三百九十七號勇者！」"},
+	{"t": 99.9, "end": 108.7, "sc": "诗人从勇者的尸骸中翻出安度药水，收进长袍中，\n拍拍肩上的尘土，踏上寻找继任勇者的旅程。", "tc": "詩人從勇者的屍骸中翻出安度藥水，收進長袍中，\n拍拍肩上的塵土，踏上尋找繼任勇者的旅程。"},
+	{"t": 150.1, "end": 158.0, "sc": "四千三百九十七号勇者，你准备好了吗？", "tc": "四千三百九十七號勇者，你準備好了嗎？"}
+]
 
 # Pass 0 static background character grids for maps whose walls/props are baked into a static PNG Sprite
 const STATIC_BG_GRIDS = {
@@ -979,12 +995,26 @@ func _build_world_state(mode_info):
 			if hl_chars != "":
 				world["highlight_text"] = hl_chars
 
-		# Ending cutscene VideoPlayer, falling background, eye opening, dark vignette, ground type & save hint
+		# Ending cutscene VideoPlayer (synced to live VideoPlayer.stream_position), falling background, eye opening, dark vignette, ground type & save hint
 		if gmap.has_node("VideoPlayer"):
 			var vpl = gmap.get_node("VideoPlayer")
 			if vpl.visible and vpl.is_playing():
+				var vpos = float(vpl.stream_position)
 				world["ending_video_playing"] = true
-				world["ending_video_time"] = stepify(float(vpl.stream_position), 0.5)
+				world["ending_video_time"] = stepify(vpos, 0.5)
+				var use_sc = (Global != null and bool(Global.get("is_simplified")))
+				var cue_idx = -1
+				var cue_text = ""
+				for ci in range(ENDING_VIDEO_CUES.size()):
+					var c = ENDING_VIDEO_CUES[ci]
+					if vpos >= float(c["t"]) and vpos <= float(c["end"]):
+						cue_idx = ci
+						cue_text = str(c["sc"]) if use_sc else str(c["tc"])
+						break
+				world["ending_video_cue_index"] = cue_idx
+				if cue_text != "":
+					world["ending_video_caption"] = cue_text
+					world["dialogue_text"] = cue_text
 		if gmap.has_node("falling") and gmap.get_node("falling").visible:
 			world["falling_animation"] = true
 		if gmap.has_node("slime_cave_eye") and gmap.get_node("slime_cave_eye").visible:
@@ -1139,6 +1169,15 @@ func _collect_diff_events(world, pub):
 	if cur_evid and not _prev_ending_video:
 		evs.append({"kind": "ending_video", "urgency": "background", "trust": "system", "text": "结局动画开始播放", "data": {"playing": true}})
 	_prev_ending_video = cur_evid
+	if cur_evid:
+		var cur_cue_idx = int(world.get("ending_video_cue_index", -1))
+		if cur_cue_idx >= 0 and cur_cue_idx != _prev_ending_cue_idx:
+			var cap_txt = str(world.get("ending_video_caption", ""))
+			if cap_txt != "":
+				evs.append({"kind": "ending_caption", "urgency": "background", "trust": "system", "text": "结局动画字幕：" + cap_txt, "data": {"index": cur_cue_idx, "time": world.get("ending_video_time", 0.0), "text": cap_txt}})
+		_prev_ending_cue_idx = cur_cue_idx
+	else:
+		_prev_ending_cue_idx = -1
 
 	var cur_eye = bool(world.get("eye_opening", false))
 	if cur_eye and not _prev_eye_opening:
