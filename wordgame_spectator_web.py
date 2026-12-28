@@ -21,8 +21,10 @@ import json
 import os
 import queue
 import secrets
+import sys
 import threading
 import time
+import urllib.request
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -425,6 +427,60 @@ HTML_PAGE = r"""<!doctype html>
     display: none; white-space: pre-wrap;
   }
 
+  .modal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 60;
+    background: rgba(3, 5, 10, 0.72); backdrop-filter: blur(5px);
+    align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(680px, 100%); max-height: calc(100vh - 32px);
+    background: var(--panel); border: 1px solid var(--border-strong); border-radius: 14px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .modal-hd {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px;
+    border-bottom: 1px solid var(--border); background: rgba(6,8,13,.65);
+  }
+  .modal-hd h2 { margin: 0; font-size: 14px; margin-right: auto; letter-spacing: .2px; }
+  .modal-bd {
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+    overflow-y: auto; min-height: 0;
+  }
+  .modal-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .modal-field { display: flex; flex-direction: column; gap: 5px; }
+  .modal-field label { font-size: 11px; color: var(--muted); font-weight: 700; }
+  .modal-row { display: flex; align-items: center; gap: 6px; }
+  .modal-row input[type=text] {
+    flex: 1; min-width: 0; padding: 6px 10px; border-radius: 7px;
+    background: rgba(6,8,13,.9); border: 1px solid var(--border-strong); color: var(--text);
+    font-family: var(--mono); font-size: 12px; outline: none;
+  }
+  .modal-row input[type=text]:focus { border-color: var(--accent); }
+  .modal-tabs {
+    display: flex; gap: 4px; padding: 3px; border-radius: 8px;
+    background: rgba(6,8,13,.7); border: 1px solid var(--border);
+  }
+  .modal-tabs button.tab {
+    flex: 1; cursor: pointer; border: none; background: transparent; color: var(--muted);
+    padding: 5px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 600; transition: .15s;
+  }
+  .modal-tabs button.tab:hover { color: var(--text); background: rgba(148,163,184,.08); }
+  .modal-tabs button.tab.active { background: rgba(56,189,248,.18); color: #7dd3fc; }
+  .modal-code {
+    position: relative; background: #05070c; border: 1px solid var(--border-strong);
+    border-radius: 9px; overflow: hidden; display: flex; flex-direction: column;
+  }
+  .modal-code pre {
+    margin: 0; padding: 12px; font-family: var(--mono); font-size: 11.5px; line-height: 1.5;
+    color: #dbeafe; overflow: auto; max-height: 250px; white-space: pre;
+  }
+  .modal-ft {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: var(--muted);
+  }
+
   @media (max-width: 1220px) {
     main.compare-active { grid-template-columns: 1fr; overflow: auto; }
   }
@@ -446,6 +502,7 @@ HTML_PAGE = r"""<!doctype html>
   </div>
   <span class="badge" id="connBadge">连接中…</span>
   <span class="badge ok" id="pauseBadge">AI 运行中</span>
+  <button class="btn primary" id="btnConnectAi" onclick="openAiModal()">接入 AI</button>
   <div class="btn-group">
     <span class="grp-lbl">视图</span>
     <button class="btn" id="btnCapture" onclick="toggleHumanCapture()">同屏对比</button>
@@ -561,6 +618,51 @@ HTML_PAGE = r"""<!doctype html>
     <div class="feed" id="feed"></div>
   </section>
 </main>
+
+<div class="modal-backdrop" id="aiModal" onclick="if(event.target===this)closeAiModal()">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="aiModalTitle">
+    <div class="modal-hd">
+      <h2 id="aiModalTitle">接入 AI 客户端（MCP 一键配置）</h2>
+      <button class="btn" onclick="refreshAiConfig()">刷新状态</button>
+      <button class="btn" onclick="closeAiModal()">关闭</button>
+    </div>
+    <div class="modal-bd">
+      <div class="modal-status">
+        <span class="badge" id="aiGameStatus">游戏 WS 检测中…</span>
+        <span class="badge" id="aiGwStatus">MCP 网关检测中…</span>
+        <span class="badge info" id="aiTokStatus">Token 读取中…</span>
+      </div>
+      <div class="modal-field">
+        <label for="aiMcpUrl">MCP HTTP 端点（远程访问可填 Funnel / 反代域名，自动保存）</label>
+        <div class="modal-row">
+          <input type="text" id="aiMcpUrl" placeholder="http://127.0.0.1:8783/mcp" oninput="onAiMcpUrlInput()">
+          <button class="btn" onclick="resetAiMcpUrl()">恢复默认</button>
+        </div>
+      </div>
+      <div class="modal-field">
+        <label for="aiTokenVal">Bearer Token（仅本机回环可读，请勿公开分享）</label>
+        <div class="modal-row">
+          <input type="text" id="aiTokenVal" readonly value="">
+          <button class="btn" id="btnToggleToken" onclick="toggleAiToken()">显示</button>
+          <button class="btn" id="btnCopyToken" onclick="copyAiToken()">复制 Token</button>
+        </div>
+      </div>
+      <div class="modal-tabs">
+        <button class="tab active" id="tabHttp" onclick="selectAiTab('http')">通用 HTTP JSON</button>
+        <button class="tab" id="tabCodex" onclick="selectAiTab('codex')">Codex TOML</button>
+        <button class="tab" id="tabStdio" onclick="selectAiTab('stdio')">本地 stdio JSON</button>
+        <button class="tab" id="tabPrompt" onclick="selectAiTab('prompt')">开玩 Prompt</button>
+      </div>
+      <div class="modal-code">
+        <pre id="aiConfigCode"></pre>
+      </div>
+      <div class="modal-ft">
+        <span id="aiConfigHint">粘贴到 Claude Desktop / Cursor / Codex / 自定义 MCP 连接器后即可直接游玩。</span>
+        <button class="btn primary" id="btnCopyConfig" onclick="copyAiConfig()">复制当前配置</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <script>
 let isPaused = false;
@@ -1204,8 +1306,179 @@ function copyRawJson() {
   }
 }
 
+let aiCfg = {
+  ws_uri: 'ws://127.0.0.1:8769',
+  mcp_url: 'http://127.0.0.1:8783/mcp',
+  token: '',
+  has_token: false,
+  python_exe: 'python',
+  bridge_py: '../gamejack-protocol/mcp_bridge.py',
+  gateway_online: false,
+  game_online: false
+};
+let aiTab = 'http';
+let aiTokenShown = false;
+
+function getEffectiveMcpUrl() {
+  const inp = document.getElementById('aiMcpUrl');
+  return (inp && inp.value.trim()) || aiCfg.mcp_url || 'http://127.0.0.1:8783/mcp';
+}
+
+function getEffectiveToken() {
+  if (!aiCfg.has_token) return '<YOUR_MCP_TOKEN>';
+  return aiTokenShown ? aiCfg.token : '•'.repeat(Math.min(28, aiCfg.token.length || 16));
+}
+
+function renderAiTokenField() {
+  document.getElementById('aiTokenVal').value = aiCfg.has_token
+    ? (aiTokenShown ? aiCfg.token : '•'.repeat(Math.min(28, aiCfg.token.length || 16)))
+    : '（未找到 mcp_token.txt，请先启动 start_suite.ps1）';
+  document.getElementById('btnToggleToken').textContent = aiTokenShown ? '隐藏' : '显示';
+}
+
+function renderAiSnippet() {
+  const url = getEffectiveMcpUrl();
+  const tok = aiCfg.has_token ? (aiTokenShown ? aiCfg.token : '<YOUR_MCP_TOKEN>') : '<YOUR_MCP_TOKEN>';
+  const py = aiCfg.python_exe || 'python';
+  const br = aiCfg.bridge_py || '../gamejack-protocol/mcp_bridge.py';
+  let txt = '';
+  if (aiTab === 'http') {
+    txt = JSON.stringify({
+      mcpServers: {
+        gamejack_wordgame: {
+          url: url,
+          headers: { Authorization: `Bearer ${tok}` }
+        }
+      }
+    }, null, 2);
+    document.getElementById('aiConfigHint').textContent = aiTokenShown
+      ? '已填入真实 Token，可直接复制到支持 Streamable HTTP 的 MCP 客户端。'
+      : '点右上「显示」可把真实 Token 填入片段，或点击复制时自动使用真实 Token。';
+  } else if (aiTab === 'codex') {
+    txt = [
+      '[mcp_servers.gamejack_wordgame]',
+      `url = ${JSON.stringify(url)}`,
+      `http_headers = { Authorization = "Bearer ${tok}" }`
+    ].join('\n');
+    document.getElementById('aiConfigHint').textContent = '粘贴到 ~/.codex/config.toml 中即可接入。';
+  } else if (aiTab === 'stdio') {
+    txt = JSON.stringify({
+      mcpServers: {
+        gamejack_wordgame: {
+          command: py,
+          args: [br, '--uri', aiCfg.ws_uri || 'ws://127.0.0.1:8769']
+        }
+      }
+    }, null, 2);
+    document.getElementById('aiConfigHint').textContent = '本地直连无需 MCP HTTP 网关与 Token，直接连游戏 WebSocket。';
+  } else {
+    txt = [
+      '请使用 GameJack MCP 工具试玩《文字遊戲：第零章》：',
+      '1. 先调用 gamejack_join（name 可自定义），再查看 semantic_frame。',
+      '2. 仅依据帧内 grid_rows、dialogue_text、ui 与 available_actions 决策，不读攻略或记忆。',
+      '3. 每次调用 gamejack_act / gamejack_act_batch 时尽量填写中文 intent 与 thought，连续移动优先使用 batch。',
+      '4. 若收到 paused_by_human 或 aborted_by_human_directive，请停下来听取人类指示后再继续。'
+    ].join('\n');
+    document.getElementById('aiConfigHint').textContent = '发给 AI Agent 的开玩提示词模板。';
+  }
+  document.getElementById('aiConfigCode').textContent = txt;
+}
+
+function selectAiTab(tab) {
+  aiTab = tab;
+  document.getElementById('tabHttp').classList.toggle('active', tab === 'http');
+  document.getElementById('tabCodex').classList.toggle('active', tab === 'codex');
+  document.getElementById('tabStdio').classList.toggle('active', tab === 'stdio');
+  document.getElementById('tabPrompt').classList.toggle('active', tab === 'prompt');
+  renderAiSnippet();
+}
+
+function onAiMcpUrlInput() {
+  try {
+    const v = document.getElementById('aiMcpUrl').value.trim();
+    if (v) localStorage.setItem('wg_mcp_url', v);
+    else localStorage.removeItem('wg_mcp_url');
+  } catch {}
+  renderAiSnippet();
+}
+
+function resetAiMcpUrl() {
+  try { localStorage.removeItem('wg_mcp_url'); } catch {}
+  document.getElementById('aiMcpUrl').value = aiCfg.mcp_url || 'http://127.0.0.1:8783/mcp';
+  renderAiSnippet();
+}
+
+function toggleAiToken() {
+  aiTokenShown = !aiTokenShown;
+  renderAiTokenField();
+  renderAiSnippet();
+}
+
+function copyTextWithFeedback(txt, btnId, doneLabel) {
+  const btn = document.getElementById(btnId);
+  const orig = btn.textContent;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => {
+      btn.textContent = doneLabel || '已复制';
+      setTimeout(() => { btn.textContent = orig; }, 1300);
+    }).catch(() => {});
+  }
+}
+
+function copyAiToken() {
+  if (!aiCfg.has_token) return;
+  copyTextWithFeedback(aiCfg.token, 'btnCopyToken', '已复制');
+}
+
+function copyAiConfig() {
+  const url = getEffectiveMcpUrl();
+  const realTok = aiCfg.has_token ? aiCfg.token : '<YOUR_MCP_TOKEN>';
+  let out = document.getElementById('aiConfigCode').textContent || '';
+  if (aiTab === 'http' || aiTab === 'codex') {
+    out = out.replace('<YOUR_MCP_TOKEN>', realTok);
+  }
+  copyTextWithFeedback(out, 'btnCopyConfig', '已复制');
+}
+
+async function refreshAiConfig() {
+  try {
+    const res = await fetch('/mcp-config');
+    if (res.ok) {
+      aiCfg = await res.json();
+    }
+  } catch {}
+  const gEl = document.getElementById('aiGameStatus');
+  gEl.textContent = aiCfg.game_online ? `游戏已连接 (${aiCfg.ws_uri})` : `游戏未连接 (${aiCfg.ws_uri})`;
+  gEl.className = 'badge ' + (aiCfg.game_online ? 'ok' : 'warn');
+  const gwEl = document.getElementById('aiGwStatus');
+  gwEl.textContent = aiCfg.gateway_online ? 'MCP 网关在线' : 'MCP 网关未启动';
+  gwEl.className = 'badge ' + (aiCfg.gateway_online ? 'ok' : 'warn');
+  const tokEl = document.getElementById('aiTokStatus');
+  tokEl.textContent = aiCfg.has_token ? 'Token 已就绪' : '缺少 Token 文件';
+  tokEl.className = 'badge ' + (aiCfg.has_token ? 'ok' : 'warn');
+  let saved = '';
+  try { saved = localStorage.getItem('wg_mcp_url') || ''; } catch {}
+  document.getElementById('aiMcpUrl').value = saved || aiCfg.mcp_url || 'http://127.0.0.1:8783/mcp';
+  renderAiTokenField();
+  renderAiSnippet();
+}
+
+function openAiModal() {
+  document.getElementById('aiModal').classList.add('open');
+  refreshAiConfig();
+}
+
+function closeAiModal() {
+  document.getElementById('aiModal').classList.remove('open');
+}
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    const modal = document.getElementById('aiModal');
+    if (modal && modal.classList.contains('open')) {
+      closeAiModal();
+      return;
+    }
     const drawer = document.getElementById('rawJsonDrawer');
     if (drawer && drawer.classList.contains('open')) {
       toggleRawJson(false);
@@ -1433,6 +1706,24 @@ class Hub:
 
 HUB = Hub()
 DEFAULT_GJ_URI = "ws://127.0.0.1:8769"
+MCP_CFG: dict[str, Any] = {
+    "ws_uri": DEFAULT_GJ_URI,
+    "mcp_url": "http://127.0.0.1:8783/mcp",
+    "token_file": str(BASE_DIR / "mcp_token.txt"),
+    "python_exe": sys.executable,
+    "bridge_py": str((BASE_DIR.parent / "gamejack-protocol" / "mcp_bridge.py").resolve()),
+}
+
+
+def _probe_gateway_health(mcp_url: str) -> bool:
+    try:
+        base = mcp_url.rstrip("/")
+        if base.endswith("/mcp"):
+            base = base[:-4]
+        with urllib.request.urlopen(f"{base}/health", timeout=0.4) as r:
+            return r.status == 200
+    except Exception:
+        return False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1472,6 +1763,34 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(SAMPLE_PATH.read_bytes())
             else:
                 self._send_json({"ok": False, "error": "sample_not_found"}, HTTPStatus.NOT_FOUND)
+            return
+
+        if self.path == "/mcp-config":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            token = ""
+            tok_path = Path(str(MCP_CFG.get("token_file") or ""))
+            if tok_path.is_file():
+                try:
+                    token = tok_path.read_text(encoding="utf-8").strip()
+                except Exception:
+                    token = ""
+            with HUB.lock:
+                game_online = bool(HUB.latest_status.get("connected"))
+            mcp_url = str(MCP_CFG.get("mcp_url") or "http://127.0.0.1:8783/mcp")
+            self._send_json(
+                {
+                    "ws_uri": str(MCP_CFG.get("ws_uri") or DEFAULT_GJ_URI),
+                    "mcp_url": mcp_url,
+                    "token": token,
+                    "has_token": bool(token),
+                    "python_exe": str(MCP_CFG.get("python_exe") or sys.executable),
+                    "bridge_py": str(MCP_CFG.get("bridge_py") or ""),
+                    "gateway_online": _probe_gateway_health(mcp_url),
+                    "game_online": game_online,
+                }
+            )
             return
 
         if self.path == "/replay-data":
@@ -1622,7 +1941,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8782, help="HTTP bind port (default: 8782)")
     parser.add_argument("--sample", action="store_true", help="Preload samples/stage1_frame.json on startup")
     parser.add_argument("--record-jsonl", default=os.environ.get("WG_SPECTATOR_RECORD_JSONL", ""), help="Optional JSONL path to stream-record all state/thought/directive events")
+    parser.add_argument("--mcp-url", default=os.environ.get("WG_MCP_URL", "http://127.0.0.1:8783/mcp"), help="MCP HTTP endpoint shown in the Connect AI modal")
+    parser.add_argument("--token-file", default=os.environ.get("GJ_MCP_TOKEN_FILE", str(BASE_DIR / "mcp_token.txt")), help="Path to MCP bearer token file for the Connect AI modal")
     args = parser.parse_args()
+
+    MCP_CFG["ws_uri"] = args.uri
+    MCP_CFG["mcp_url"] = args.mcp_url
+    MCP_CFG["token_file"] = args.token_file
 
     if args.record_jsonl:
         HUB.set_record_path(args.record_jsonl)

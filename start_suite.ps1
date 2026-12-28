@@ -29,7 +29,8 @@ $specUrl = "http://127.0.0.1:$SpectatorPort"
 $thoughtUrl = "$specUrl/thought"
 $dirUrl = "$specUrl/directives"
 
-$specArgs = @($spec, "--sample", "--port", "$SpectatorPort")
+$tokenFile = Join-Path $modDir "mcp_token.txt"
+$specArgs = @($spec, "--sample", "--port", "$SpectatorPort", "--uri", "$GameWsUri", "--mcp-url", "http://127.0.0.1:$GatewayPort/mcp", "--token-file", $tokenFile)
 if ($RecordJsonl -ne "") {
     $specArgs += @("--record-jsonl", $RecordJsonl)
 }
