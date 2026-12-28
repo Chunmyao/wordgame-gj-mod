@@ -12,5 +12,9 @@ ipc/
 *.tmp
 *.pck
 *.zip
+*.spec
+dist/
+build/
+.venv/
 replays/
 AGENTS.md

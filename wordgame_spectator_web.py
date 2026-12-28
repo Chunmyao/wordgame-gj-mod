@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import urllib.request
+import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -32,10 +33,11 @@ from typing import Any
 
 import websockets
 
+import mod_manager
 from builtin_ai_driver import PROVIDER_PRESETS, BuiltinAIDriver
 
-BASE_DIR = Path(__file__).resolve().parent
-SAMPLE_PATH = BASE_DIR / "samples" / "stage1_frame.json"
+BASE_DIR = Path(sys.executable).resolve().parent if mod_manager.is_frozen() else Path(__file__).resolve().parent
+SAMPLE_PATH = mod_manager.resource_path("samples/stage1_frame.json")
 
 HTML_PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -652,6 +654,13 @@ HTML_PAGE = r"""<!doctype html>
         <span class="badge" id="aiGameStatus">游戏 WS 检测中…</span>
         <span class="badge" id="aiGwStatus">MCP 网关检测中…</span>
         <span class="badge info" id="aiTokStatus">Token 读取中…</span>
+        <span class="badge" id="aiModStatus">Mod 检测中…</span>
+      </div>
+      <div class="modal-row" style="justify-content:flex-end">
+        <span id="aiGameDirHint" style="margin-right:auto;font-size:11px;color:var(--muted);font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+        <button class="btn primary" id="btnLaunchGame" onclick="modAction('/mod/launch', 'btnLaunchGame')">启动游戏</button>
+        <button class="btn" id="btnInstallMod" onclick="modAction('/mod/install', 'btnInstallMod')">安装 Mod</button>
+        <button class="btn" id="btnUninstallMod" onclick="modAction('/mod/uninstall', 'btnUninstallMod')">卸载 Mod</button>
       </div>
       <div class="modal-tabs">
         <button class="tab active" id="tabDirect" onclick="selectAiTab('direct')">API Key 直玩</button>
@@ -1636,6 +1645,61 @@ function copyAiConfig() {
   copyTextWithFeedback(out, 'btnCopyConfig', '已复制');
 }
 
+function renderModStatus(ms) {
+  if (!ms) return;
+  const el = document.getElementById('aiModStatus');
+  if (!ms.exe_exists) {
+    el.textContent = '未检测到游戏';
+    el.className = 'badge warn';
+  } else if (ms.installed) {
+    el.textContent = 'Mod 已安装';
+    el.className = 'badge ok';
+  } else {
+    el.textContent = 'Mod 未安装';
+    el.className = 'badge warn';
+  }
+  document.getElementById('aiGameDirHint').textContent = ms.game_dir || '未找到 Steam《文字遊戲：第零章》目录';
+  document.getElementById('aiGameDirHint').title = ms.game_dir || '';
+}
+
+async function refreshModStatus() {
+  try {
+    const res = await fetch('/mod/status');
+    if (res.ok) renderModStatus(await res.json());
+  } catch {}
+}
+
+async function modAction(endpoint, btnId) {
+  const btn = document.getElementById(btnId);
+  const orig = btn.textContent;
+  btn.disabled = true;
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    const data = await res.json();
+    if (!res.ok || data.ok === false) {
+      btn.textContent = data.error ? '失败' : orig;
+      const errEl = document.getElementById('aiDriverErr');
+      if (errEl && data.error) {
+        errEl.style.display = 'block';
+        errEl.textContent = data.error;
+      }
+      setTimeout(() => { btn.textContent = orig; }, 1600);
+    } else {
+      renderModStatus(data);
+      btn.textContent = endpoint.includes('launch') ? (data.already_running ? '已运行' : '已启动') : '已完成';
+      setTimeout(() => { btn.textContent = orig; }, 1400);
+    }
+  } catch (err) {
+    btn.textContent = orig;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 async function refreshAiConfig() {
   try {
     const res = await fetch('/mcp-config');
@@ -1657,7 +1721,7 @@ async function refreshAiConfig() {
   document.getElementById('aiMcpUrl').value = saved || aiCfg.mcp_url || 'http://127.0.0.1:8783/mcp';
   renderAiTokenField();
   if (aiTab !== 'direct') renderAiSnippet();
-  await refreshDriverStatus();
+  await Promise.all([refreshDriverStatus(), refreshModStatus()]);
 }
 
 function openAiModal() {
@@ -1970,6 +2034,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "sample_not_found"}, HTTPStatus.NOT_FOUND)
             return
 
+        if self.path == "/mod/status":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            self._send_json({"ok": True, **mod_manager.mod_status()})
+            return
+
         if self.path == "/ai/status":
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
@@ -2099,6 +2170,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, **entry})
             return
 
+        if self.path in ("/mod/install", "/mod/uninstall", "/mod/launch"):
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            try:
+                payload = self._read_json()
+                gdir = payload.get("game_dir") or None
+                if self.path == "/mod/install":
+                    res = mod_manager.install_mod(gdir)
+                elif self.path == "/mod/uninstall":
+                    res = mod_manager.uninstall_mod(gdir)
+                else:
+                    res = mod_manager.launch_game(gdir, auto_install=True)
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, HTTPStatus.BAD_REQUEST)
+                return
+            self._send_json({"ok": True, **res})
+            return
+
         if self.path == "/ai/start":
             if self.client_address[0] not in ("127.0.0.1", "::1"):
                 self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
@@ -2172,7 +2262,11 @@ def main() -> None:
     parser.add_argument("--uri", default=DEFAULT_GJ_URI, help="GameJack WebSocket URI (default: ws://127.0.0.1:8769)")
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8782, help="HTTP bind port (default: 8782)")
-    parser.add_argument("--sample", action="store_true", help="Preload samples/stage1_frame.json on startup")
+    frozen = mod_manager.is_frozen()
+    parser.add_argument("--sample", action="store_true", default=frozen, help="Preload samples/stage1_frame.json on startup")
+    parser.add_argument("--auto-install", action="store_true", default=frozen, help="Auto-detect Steam game directory and install override.cfg on startup")
+    parser.add_argument("--open-browser", action="store_true", default=frozen, help="Open default browser automatically on startup")
+    parser.add_argument("--no-browser", action="store_true", help="Disable automatic browser launch")
     parser.add_argument("--record-jsonl", default=os.environ.get("WG_SPECTATOR_RECORD_JSONL", ""), help="Optional JSONL path to stream-record all state/thought/directive events")
     parser.add_argument("--mcp-url", default=os.environ.get("WG_MCP_URL", "http://127.0.0.1:8783/mcp"), help="MCP HTTP endpoint shown in the Connect AI modal")
     parser.add_argument("--token-file", default=os.environ.get("GJ_MCP_TOKEN_FILE", str(BASE_DIR / "mcp_token.txt")), help="Path to MCP bearer token file for the Connect AI modal")
@@ -2181,6 +2275,13 @@ def main() -> None:
     MCP_CFG["ws_uri"] = args.uri
     MCP_CFG["mcp_url"] = args.mcp_url
     MCP_CFG["token_file"] = args.token_file
+
+    if args.auto_install:
+        try:
+            ms = mod_manager.install_mod()
+            print(f"Mod ready: {ms['game_dir']} -> {ms['bridge_target']}", flush=True)
+        except Exception as exc:
+            print(f"[warn] Auto-install skipped: {exc}", flush=True)
 
     if args.record_jsonl:
         HUB.set_record_path(args.record_jsonl)
@@ -2195,7 +2296,13 @@ def main() -> None:
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
-    print(f"WordGame Spectator Web running at http://{args.host}:{args.port} -> {args.uri}", flush=True)
+    url = f"http://{args.host}:{args.port}"
+    print(f"WordGame Spectator Web running at {url} -> {args.uri}", flush=True)
+    if args.open_browser and not args.no_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
     try:
         asyncio.run(spectator_loop(args.uri))
     except KeyboardInterrupt:

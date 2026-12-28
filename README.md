@@ -13,33 +13,46 @@
 | 文件 | 作用 |
 | :--- | :--- |
 | `godot_mod/GameJackBridge.gd` | Godot 3.3.2 进程内 AutoLoad 桥接节点：原生 `WebSocketServer`、`semantic_frame` 采集、`available_actions` 门控与防剧透隔离 |
-| `wordgame_spectator_web.py` | 纯语义网页旁观与人类指挥台（默认 `http://127.0.0.1:8782`）：实时渲染 32×18 汉字网格、能力状态、暂停/指令侧链与 JSONL 回放 |
+| `wordgame_spectator_web.py` | 纯语义网页旁观与人类指挥台（默认 `http://127.0.0.1:8782`）：实时渲染 32×18 汉字网格、能力状态、暂停/指令侧链、JSONL 回放、Mod 管理与内置 AI 入口 |
+| `builtin_ai_driver.py` | 内置多厂商 AI 直玩驱动（支持 DeepSeek / OpenAI / Gemini / Claude / OpenRouter / Ollama / 自定义 OpenAI 兼容） |
+| `mod_manager.py` | Steam 游戏路径自动探测、`override.cfg` 安装/卸载、游戏一键启动（兼容 PyInstaller 单文件 `.exe`） |
+| `start.bat` / `install_mod.bat` / `uninstall_mod.bat` | 脚本版一键启动（自动建 `.venv` 装 `websockets`）与 Mod 安装/卸载 |
+| `tools/build_exe.ps1` | 使用 PyInstaller 打包免安装单文件 `dist/WordGame-AI.exe` |
 | `tools/deploy.ps1` | 一键写入/卸载游戏目录 `override.cfg`（支持 `-Uninstall` 与自定义 `-GameDir`） |
-| `start_suite.ps1` | 一键启动旁观者网页与 MCP HTTP 网关（自动定位 Python，支持 `-SpectatorPort` / `-GatewayPort` / `-RecordJsonl` / `-NoBrowser`） |
-| `start_spectator.bat` | Windows 一键启动旁观者网页（离线预览或实机观战） |
+| `start_suite.ps1` | 开发者联动启动脚本：旁观者网页 (8782) + `gamejack-protocol` MCP HTTP 网关 (8783) |
 | `tools/run_live_conformance.py` | 自动拉起游戏、抓帧并调用 `gamejack-protocol/conformance/check_server.py` 执行黑盒体检 |
 | `tools/test_stage1_e2e.py` | 自动跳过标题、翻完开场对白、抓取真实第一关 `map0001` 汉字网格并验证转身与移动 |
 | `tools/unpack_and_decompile.py` | 纯 Python 解包 `.pck` 并将全部 35 个 `.gdc` 字节码还原至本地 `dump/`（不提交至 Git） |
-| `tools/probe_inject.py` | 最小注入验证探针 |
 | `samples/stage1_frame.json` | 实机采集的第一关 `map0001`（0-1）语义帧样本 |
 
-## 快速部署与使用
+## 快速开始（双轨发行）
 
-前置要求：Windows Steam 版《文字遊戲：第零章》、Python 3.10+、同级目录下的 [`gamejack-protocol`](https://github.com/Chunmyao/gamejack-protocol)。
+### 方式一：绿色单文件版 `WordGame-AI.exe`（最省心，零 Python 环境）
+1. 下载发行包中的 `WordGame-AI.exe`，直接双击运行（首次运行若 Windows Defender 提示未知发布者，点「更多信息」→「仍要运行」）。
+2. 程序会自动探测 Steam《文字遊戲：第零章》目录、自动挂载无侵入 Mod，并弹出浏览器控制台 `http://127.0.0.1:8782`。
+3. 点击右上角 **`接入 AI`** → **`启动游戏`**，在 **`API Key 直玩`** 页选 **DeepSeek**（或其他模型）填入 API Key，点 **`启动内置 AI`** 即可开玩！
+4. 如需恢复原版启动，在 **`接入 AI`** 弹窗里点 **`卸载 Mod`** 即可。
 
+### 方式二：绿色脚本版 / 源码运行（~50KB，透明无误报）
+前置要求：Windows Steam 版《文字遊戲：第零章》、Python 3.10+。
+1. 解压源码包，直接双击 **`start.bat`**（首次会自动创建 `.venv`、安装 `websockets>=12.0`、自动挂载 Mod 并打开浏览器）。
+2. 若需单独安装/卸载 Mod，双击 **`install_mod.bat`** 或 **`uninstall_mod.bat`**。
+3. 开发者如需同时开启 **MCP HTTP 网关（8783）** 以接入 Cursor / Codex / Claude Desktop / 远程连接器：
 ```powershell
-# 1. 部署无侵入 override.cfg 到 Steam 游戏目录
-.\tools\deploy.ps1
-# 若 Steam 安装在其他盘符：.\tools\deploy.ps1 -GameDir "D:\SteamLibrary\steamapps\common\文字遊戲：第零章"
-
-# 2. 启动游戏本体（直接从 Steam 启动即可），桥接服务自动监听 ws://127.0.0.1:8769
-#    默认日志写入 user://gj_bridge.log（可通过环境变量 GJ_LOG_PATH 覆盖）
-
-# 3. 一键启动旁观者网页 (8782) + MCP HTTP 网关 (8783)
 .\start_suite.ps1
 # 可选录制 JSONL 回放：.\start_suite.ps1 -RecordJsonl ".\replays\session.jsonl"
+```
 
-# 4. 运行 GameJack v0.3 黑盒协议体检（请先关闭正在运行的游戏实例）
+### 自己打包单文件 `.exe`
+```powershell
+..\gamejack-protocol\.venv\Scripts\pip.exe install pyinstaller
+.\tools\build_exe.ps1
+# 产物：dist\WordGame-AI.exe
+```
+
+### 验证与卸载
+```powershell
+# 运行 GameJack v0.3 黑盒协议体检（请先关闭正在运行的游戏实例）
 ..\gamejack-protocol\.venv\Scripts\python.exe .\tools\run_live_conformance.py
 
 # 卸载（恢复原版启动）
