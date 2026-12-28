@@ -160,10 +160,6 @@ func _physics_process(_delta):
 	if _pull_locked and not Input.is_action_pressed("ui_alt"):
 		Input.action_press("ui_alt")
 
-func _process(_delta):
-	if _server != null and _server.is_listening():
-		_server.poll()
-
 	var gmap_ev = Global.game_map if Global != null else null
 	if gmap_ev != null and is_instance_valid(gmap_ev) and gmap_ev.is_any_event_running():
 		_event_running_frames += 1
@@ -203,6 +199,12 @@ func _process(_delta):
 			_maybe_push_state(true)
 			_last_settled_action = ""
 			_saw_push_anim = false
+
+func _process(_delta):
+	if _server != null and _server.is_listening():
+		_server.poll()
+
+	if _settle_active:
 		return
 
 	var now = OS.get_ticks_msec()
@@ -321,6 +323,8 @@ func _on_client_disconnected(id, _was_clean):
 	_log("client_disconnected id=%d" % id)
 	if id == _seat_peer_id:
 		_seat_peer_id = -1
+		_pending_pull_check = 0
+		_set_pull_lock(false)
 	_peers.erase(id)
 
 func _on_client_close_request(id, _code, _reason):
@@ -444,6 +448,11 @@ func _get_mode_info():
 			return {"mode": "title_settings", "reason": "", "stale": false}
 		return {"mode": "title_menu", "reason": "", "stale": false}
 
+	if InputSystem != null and bool(InputSystem.get("is_lock")):
+		return {"mode": "transition", "reason": "input_locked", "stale": true}
+	if UI != null and ((UI.has_node("FadePanel") and UI.get_node("FadePanel").visible) or (UI.has_node("ScreenEffect2") and UI.get_node("ScreenEffect2").visible)):
+		return {"mode": "transition", "reason": "screen_transition", "stale": true}
+
 	if EscMenu != null and EscMenu.is_open:
 		if EscMenu.is_menu_animating():
 			return {"mode": "transition", "reason": "esc_menu_animating", "stale": true}
@@ -455,13 +464,15 @@ func _get_mode_info():
 			return {"mode": "esc_exit_dialog", "reason": "", "stale": false}
 		return {"mode": "esc_menu", "reason": "", "stale": false}
 
+	if EscMenu != null and EscMenu.is_menu_animating():
+		return {"mode": "transition", "reason": "esc_menu_animating", "stale": true}
+	if Global != null and bool(Global.get("is_game_pause")):
+		return {"mode": "transition", "reason": "game_paused", "stale": true}
+
 	if Typewriter != null and Typewriter.is_running():
 		if Typewriter.wait_for_accept:
 			return {"mode": "dialogue_wait", "reason": "", "stale": false}
 		return {"mode": "dialogue_typing", "reason": "typewriter_running", "stale": true}
-
-	if InputSystem != null and bool(InputSystem.get("is_lock")):
-		return {"mode": "transition", "reason": "input_locked", "stale": true}
 
 	var gmap = Global.game_map if Global != null else null
 	if gmap != null and is_instance_valid(gmap):
@@ -1033,8 +1044,8 @@ func _build_world_state(mode_info):
 		for mc in gmap.get_children():
 			if not is_instance_valid(mc) or not (mc is Node2D) or not mc.is_visible_in_tree():
 				continue
-			var mn = str(mc.name)
-			if mn == "Light" or mn.begins_with("@Light@"):
+			var mn_lo = str(mc.name).to_lower()
+			if mn_lo == "light" or mn_lo.begins_with("@light@"):
 				var hlx = int(floor(mc.position.x / cell_w))
 				var hly = int(floor(mc.position.y / cell_h))
 				var lhx = hlx - vp_x
@@ -1073,7 +1084,7 @@ func _build_world_state(mode_info):
 			world["falling_animation"] = true
 		if gmap.has_node("slime_cave_eye") and gmap.get_node("slime_cave_eye").visible:
 			world["eye_opening"] = true
-		if gmap.has_node("Dark") and gmap.get_node("Dark").visible:
+		if gmap.has_node("Dark/Sprite") and gmap.get_node("Dark/Sprite").is_visible_in_tree():
 			world["dark_vignette"] = true
 		var wtype = str(gmap.get("walk_type")) if gmap.get("walk_type") != null else ""
 		if wtype != "":

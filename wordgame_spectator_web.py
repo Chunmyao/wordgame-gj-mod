@@ -605,7 +605,7 @@ function renderStepPills(steps) {
     const moveZh = formatSingleMove(st.planned);
     const res = st.result ? ` ${st.result}` : '';
     const title = `第 ${st.step} 步：${st.planned}${st.result ? ' -> ' + st.result : ''}${st.frame_id != null ? ' (#' + st.frame_id + ')' : ''}`;
-    return `<span class="step-pill ${esc(k)}" title="${esc(title)}">${ic}${st.step}.${esc(moveZh)}${esc(res)}</span>`;
+    return `<span class="step-pill ${esc(k)}" title="${esc(title)}">${ic}${esc(st.step)}.${esc(moveZh)}${esc(res)}</span>`;
   });
   return `<div class="step-pills">${pills.join('')}</div>`;
 }
@@ -825,7 +825,7 @@ function renderFrame(f) {
         if (sc && sc.dialog_end) classes.push('dialog-end');
 
         const styles = [];
-        if (sc && sc.color && sc.color !== '#ffffff' && !isPlayer) {
+        if (sc && typeof sc.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(sc.color) && sc.color.toLowerCase() !== '#ffffff' && !isPlayer) {
           styles.push(`color:${sc.color}`);
         }
         if (sc && sc.rotation) {
@@ -1135,7 +1135,7 @@ es.onmessage = (ev) => {
 class Hub:
     def __init__(self) -> None:
         self.lock = threading.Lock()
-        self.clients: list[queue.Queue[str]] = []
+        self.clients: list[queue.Queue[str | None]] = []
         self.history: collections.deque[dict[str, Any]] = collections.deque(maxlen=30)
         self.replay_frames: collections.deque[dict[str, Any]] = collections.deque(maxlen=2000)
         self.replay_thoughts: collections.deque[dict[str, Any]] = collections.deque(maxlen=2000)
@@ -1206,18 +1206,37 @@ class Hub:
                 self.replay_thoughts.append(event)
             elif etype == "status":
                 self.latest_status.update(event)
-            dead: list[queue.Queue[str]] = []
+            dead: list[queue.Queue[str | None]] = []
             for q in self.clients:
                 try:
                     q.put_nowait(raw)
                 except queue.Full:
-                    dead.append(q)
+                    if etype == "state":
+                        try:
+                            q.get_nowait()
+                        except queue.Empty:
+                            pass
+                        try:
+                            q.put_nowait(raw)
+                        except queue.Full:
+                            dead.append(q)
+                    else:
+                        dead.append(q)
             for q in dead:
                 if q in self.clients:
                     self.clients.remove(q)
+                while not q.empty():
+                    try:
+                        q.get_nowait()
+                    except queue.Empty:
+                        break
+                try:
+                    q.put_nowait(None)
+                except queue.Full:
+                    pass
 
-    def subscribe(self) -> queue.Queue[str]:
-        q: queue.Queue[str] = queue.Queue(maxsize=200)
+    def subscribe(self) -> queue.Queue[str | None]:
+        q: queue.Queue[str | None] = queue.Queue(maxsize=200)
         with self.lock:
             q.put_nowait(json.dumps(self.latest_status, ensure_ascii=False))
             q.put_nowait(json.dumps({"type": "pause", "paused": self.ai_paused}, ensure_ascii=False))
@@ -1228,7 +1247,7 @@ class Hub:
             self.clients.append(q)
         return q
 
-    def unsubscribe(self, q: queue.Queue[str]) -> None:
+    def unsubscribe(self, q: queue.Queue[str | None]) -> None:
         with self.lock:
             if q in self.clients:
                 self.clients.remove(q)
@@ -1325,6 +1344,8 @@ class Handler(BaseHTTPRequestHandler):
                 while True:
                     try:
                         data = q.get(timeout=15.0)
+                        if data is None:
+                            break
                         self.wfile.write(f"data: {data}\n\n".encode("utf-8"))
                         self.wfile.flush()
                     except queue.Empty:
