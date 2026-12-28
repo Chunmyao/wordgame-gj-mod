@@ -41,10 +41,11 @@ HTML_PAGE = r"""<!doctype html>
 <title>文字遊戲：第零章 — GameJack 旁观与人类指挥台</title>
 <style>
   :root {
-    --bg: #07090e;
-    --panel: #10141e;
-    --panel-2: #161d2c;
-    --border: #263147;
+    --bg: #06080d;
+    --panel: #0d121c;
+    --panel-2: #141c2c;
+    --border: rgba(148, 163, 184, 0.14);
+    --border-strong: rgba(148, 163, 184, 0.24);
     --text: #eef2fa;
     --muted: #8a9bb8;
     --accent: #38bdf8;
@@ -66,76 +67,95 @@ HTML_PAGE = r"""<!doctype html>
   }
   header {
     display: flex; flex-wrap: nowrap; align-items: center; gap: 8px;
-    padding: 8px 14px; background: var(--panel); border-bottom: 1px solid var(--border);
+    height: 50px; padding: 0 14px; background: rgba(13, 18, 28, 0.94);
+    border-bottom: 1px solid var(--border);
     flex-shrink: 0; overflow-x: auto; overflow-y: hidden;
   }
   header > * { flex-shrink: 0; }
   .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
   .logo {
-    width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center;
-    background: #050608; border: 1.5px solid #e2e8f0; font-weight: 900; color: #fff;
-    font-size: 15px; font-family: var(--mono);
+    width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center;
+    background: #040507; border: 1.5px solid #e2e8f0; font-weight: 900; color: #fff;
+    font-size: 14px; font-family: var(--mono); box-shadow: 0 0 12px rgba(255,255,255,.08);
   }
-  .brand h1 { margin: 0; font-size: 14.5px; letter-spacing: .3px; white-space: nowrap; }
-  .brand small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; }
+  .brand h1 { margin: 0; font-size: 14px; letter-spacing: .2px; white-space: nowrap; }
+  .brand small { display: block; color: var(--muted); font-size: 10.5px; white-space: nowrap; }
   .badge {
-    padding: 3px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
     border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
     white-space: nowrap;
   }
-  .badge.ok { color: var(--ok); border-color: rgba(52,211,153,.4); background: rgba(16,185,129,.12); }
-  .badge.warn { color: var(--warn); border-color: rgba(251,191,36,.4); background: rgba(245,158,11,.12); }
-  .badge.info { color: var(--accent); border-color: rgba(56,189,248,.4); background: rgba(14,165,233,.12); }
+  #connBadge::before, #pauseBadge::before {
+    content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex-shrink: 0;
+  }
+  .badge.ok { color: var(--ok); border-color: rgba(52,211,153,.38); background: rgba(16,185,129,.12); }
+  .badge.warn { color: var(--warn); border-color: rgba(251,191,36,.38); background: rgba(245,158,11,.12); }
+  .badge.info { color: var(--accent); border-color: rgba(56,189,248,.38); background: rgba(14,165,233,.12); }
+  .btn-group {
+    display: inline-flex; align-items: center; gap: 3px;
+    padding: 2px; border-radius: 9px; background: rgba(6,8,13,.65); border: 1px solid var(--border);
+  }
+  .btn-group .grp-lbl {
+    font-size: 10px; color: var(--muted); padding: 0 6px 0 7px; font-weight: 600; letter-spacing: .3px;
+  }
   button.btn {
-    cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
-    padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600; transition: .15s;
+    cursor: pointer; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text);
+    padding: 4px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; transition: .15s;
     white-space: nowrap;
   }
+  .btn-group button.btn { border-color: transparent; background: transparent; padding: 4px 8px; }
+  .btn-group button.btn:hover { background: rgba(148,163,184,.12); border-color: transparent; }
   button.btn:hover { border-color: var(--accent); }
   button.btn.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
-  button.btn.danger { background: rgba(244,63,94,.18); border-color: rgba(251,113,133,.5); color: #fecdd3; }
-  button.btn.resume { background: rgba(16,185,129,.18); border-color: rgba(52,211,153,.5); color: #bbf7d0; }
+  button.btn.primary:hover { background: #0369a1; }
+  button.btn.danger { background: rgba(244,63,94,.16); border-color: rgba(251,113,133,.48); color: #fecdd3; }
+  button.btn.resume { background: rgba(16,185,129,.16); border-color: rgba(52,211,153,.48); color: #bbf7d0; }
+  button.btn.active { background: rgba(56,189,248,.18); border-color: rgba(56,189,248,.5); color: #7dd3fc; }
 
   main {
-    flex: 1; display: grid; grid-template-columns: 1.38fr 0.62fr;
-    gap: 12px; padding: 12px; overflow: hidden; min-height: 0;
+    flex: 1; display: grid; grid-template-columns: 1.42fr 0.58fr;
+    gap: 10px; padding: 10px; overflow: hidden; min-height: 0;
   }
   main.compare-active { grid-template-columns: 1fr 340px; }
   .card {
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
     display: flex; flex-direction: column; overflow: hidden; min-height: 0;
   }
   .card-hd {
-    padding: 9px 14px; border-bottom: 1px solid var(--border);
+    padding: 8px 14px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; justify-content: space-between;
-    font-size: 13px; font-weight: 700; gap: 8px;
+    font-size: 12.5px; font-weight: 700; gap: 8px; flex-shrink: 0;
   }
-  .card-hd .sub { font-weight: 400; color: var(--muted); font-size: 11.5px; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .card-body { flex: 1; overflow: hidden; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .card-hd .sub { font-weight: 400; color: var(--muted); font-size: 11px; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .card-body { flex: 1; overflow: hidden; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
   .card-body.right-body { overflow: hidden; }
 
   .status-strip {
     display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
-    height: 36px; min-height: 36px; flex-shrink: 0; overflow: hidden;
-    padding: 0 10px; border-radius: 9px; background: #0a0e17; border: 1px solid var(--border);
-    font-size: 12px;
+    height: 34px; min-height: 34px; flex-shrink: 0; overflow: hidden;
+    padding: 0 10px; border-radius: 8px; background: rgba(6,8,13,.85); border: 1px solid var(--border);
+    font-size: 11.5px;
   }
   .kv { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 11.5px; white-space: nowrap; flex-shrink: 0; }
   .kv .k { color: var(--muted); }
   .kv .v { color: #e2e8f0; font-weight: 600; font-variant-numeric: tabular-nums; }
 
-  .powers { display: flex; flex-wrap: nowrap; gap: 5px; margin-left: auto; flex-shrink: 0; }
+  .powers { display: flex; flex-wrap: nowrap; gap: 4px; margin-left: auto; flex-shrink: 0; }
   .pwr {
-    padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 700;
-    border: 1px solid #242e42; background: #0d121d; color: #52627e;
+    padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 700;
+    border: 1px solid rgba(148,163,184,.12); background: rgba(15,23,42,.55); color: #475569;
   }
   .pwr.on {
-    border-color: rgba(52,211,153,.55); background: rgba(16,185,129,.15); color: #6ee7b7;
+    border-color: rgba(52,211,153,.55); background: rgba(16,185,129,.16); color: #6ee7b7;
+    box-shadow: 0 0 8px rgba(16,185,129,.22);
   }
 
   .board-wrap {
     position: relative; flex: 1; min-height: 0; min-width: 0;
-    background: #040507; border: 1px solid #2a3449; border-radius: 10px;
+    background: radial-gradient(circle at 50% 42%, #0c1220 0%, #040507 72%);
+    border: 1px solid var(--border-strong); border-radius: 10px;
     padding: 8px; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
     container-type: size;
@@ -225,8 +245,8 @@ HTML_PAGE = r"""<!doctype html>
     background: rgba(251,191,36,.22); border-color: #fbbf24; color: #fde68a;
   }
   .cell.player .dir-tag {
-    position: absolute; top: -6px; right: -4px; font-size: 9px; line-height: 1;
-    background: #0284c7; color: #fff; padding: 1px 2px; border-radius: 3px;
+    position: absolute; top: 1px; right: 2px; font-size: 8px; line-height: 1;
+    background: rgba(2,132,199,.92); color: #fff; padding: 0 2px; border-radius: 2px;
   }
   .cell.typed { text-shadow: 0 0 6px rgba(255,255,255,.22); }
   .cell.glow {
@@ -267,8 +287,8 @@ HTML_PAGE = r"""<!doctype html>
   }
   .events-bar {
     display: flex; align-items: center; gap: 8px;
-    height: 32px; min-height: 32px; flex-shrink: 0;
-    padding: 0 10px; border-radius: 8px; background: #0a0e17; border: 1px solid var(--border);
+    height: 34px; min-height: 34px; flex-shrink: 0;
+    padding: 0 8px 0 10px; border-radius: 8px; background: rgba(6,8,13,.85); border: 1px solid var(--border);
     overflow: hidden;
   }
   .events-bar .ev-label { font-size: 11px; color: var(--muted); font-weight: 700; white-space: nowrap; flex-shrink: 0; }
@@ -291,33 +311,53 @@ HTML_PAGE = r"""<!doctype html>
     font-size: 12.5px; color: #cbd5e1; white-space: pre-wrap;
   }
 
-  details.raw-json {
-    flex-shrink: 0; border-top: 1px solid var(--border); padding-top: 6px;
+  .json-drawer {
+    display: none; flex-direction: column;
+    position: absolute; left: 8px; right: 8px; bottom: 8px; height: min(46%, 240px);
+    background: rgba(6, 9, 15, 0.96); backdrop-filter: blur(8px);
+    border: 1px solid var(--border-strong); border-radius: 9px;
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.55); z-index: 20; overflow: hidden;
   }
-  details.raw-json summary {
-    cursor: pointer; font-size: 11.5px; color: var(--muted); user-select: none;
+  .json-drawer.open { display: flex; }
+  .json-drawer-hd {
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+    border-bottom: 1px solid var(--border); background: rgba(13,18,28,.9);
+    font-size: 11.5px; font-family: var(--mono); color: var(--muted); flex-shrink: 0;
   }
-  details.raw-json summary:hover { color: var(--text); }
-  details pre {
-    margin: 6px 0 0; padding: 10px; border-radius: 8px; background: #05070d; border: 1px solid var(--border);
-    font-family: var(--mono); font-size: 11px; max-height: 180px; overflow: auto; color: #94a3b8;
+  .json-drawer-hd span { margin-right: auto; font-weight: 600; color: #cbd5e1; }
+  .json-drawer pre {
+    margin: 0; padding: 10px; flex: 1; min-height: 0; overflow: auto;
+    font-family: var(--mono); font-size: 11px; line-height: 1.45; color: #94a3b8;
   }
 
   .ctrl-box {
-    padding: 12px; border-bottom: 1px solid var(--border); background: #0c111d;
-    display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 12px; border-bottom: 1px solid var(--border); background: rgba(6,8,13,.55);
+    display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
   }
-  .ctrl-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .ctrl-row { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
   .ctrl-row input[type=text] {
-    flex: 1; min-width: 140px; padding: 7px 10px; border-radius: 8px;
-    background: var(--bg); border: 1px solid var(--border); color: var(--text); font-size: 12.5px;
+    flex: 1; min-width: 100px; padding: 6px 10px; border-radius: 7px;
+    background: rgba(6,8,13,.9); border: 1px solid var(--border-strong); color: var(--text); font-size: 12px;
+    outline: none; transition: border-color .15s;
   }
-  label.chk { display: flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
-  .feed { flex: 1; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .ctrl-row input[type=text]:focus { border-color: var(--accent); }
+  label.chk {
+    display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted);
+    cursor: pointer; white-space: nowrap; padding: 4px 7px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--panel-2);
+  }
+  .feed { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  .feed:empty::before {
+    content: "等待 AI 思考与操作流…";
+    display: block; text-align: center; color: #4f5f7a; font-size: 12px;
+    padding: 36px 12px; font-family: var(--mono);
+  }
   .item {
     padding: 9px 11px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--border);
-    font-size: 12px; line-height: 1.48; white-space: pre-wrap; word-break: break-word;
+    font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+    transition: border-color .15s;
   }
+  .item:hover { border-color: var(--border-strong); }
   .item.thought { border-left: 3px solid var(--violet); }
   .item.action { border-left: 3px solid var(--accent); }
   .item.directive { border-left: 3px solid var(--warn); background: rgba(245,158,11,.08); }
@@ -406,14 +446,20 @@ HTML_PAGE = r"""<!doctype html>
   </div>
   <span class="badge" id="connBadge">连接中…</span>
   <span class="badge ok" id="pauseBadge">AI 运行中</span>
-  <button class="btn primary" id="btnCapture" onclick="toggleHumanCapture()">同屏对比：人类视角</button>
-  <button class="btn" id="btnCompareMode" onclick="toggleCompareMode()" style="display:none">切换：叠层对比</button>
-  <label class="opacity-ctrl" id="opacityCtrl">叠层透明度 <input type="range" id="aiOpacity" min="25" max="90" value="58" oninput="updateAiOpacity(this.value)"></label>
-  <button class="btn" id="btnReplayToggle" onclick="toggleReplayMode()">回放时间轴</button>
-  <button class="btn" onclick="document.getElementById('replayFileInput').click()">导入回放</button>
-  <input type="file" id="replayFileInput" accept=".json,.jsonl" style="display:none" onchange="importReplayFile(this)">
-  <button class="btn" onclick="loadSample()">加载示例帧</button>
-  <button class="btn" onclick="location.href='/export-replay'">导出回放 JSON</button>
+  <div class="btn-group">
+    <span class="grp-lbl">视图</span>
+    <button class="btn" id="btnCapture" onclick="toggleHumanCapture()">同屏对比</button>
+    <button class="btn" id="btnCompareMode" onclick="toggleCompareMode()" style="display:none">叠层</button>
+    <label class="opacity-ctrl" id="opacityCtrl">透明度 <input type="range" id="aiOpacity" min="25" max="90" value="58" oninput="updateAiOpacity(this.value)"></label>
+  </div>
+  <div class="btn-group">
+    <span class="grp-lbl">回放</span>
+    <button class="btn" id="btnReplayToggle" onclick="toggleReplayMode()">时间轴</button>
+    <button class="btn" onclick="document.getElementById('replayFileInput').click()">导入</button>
+    <input type="file" id="replayFileInput" accept=".json,.jsonl" style="display:none" onchange="importReplayFile(this)">
+    <button class="btn" onclick="location.href='/export-replay'">导出</button>
+    <button class="btn" onclick="loadSample()">示例</button>
+  </div>
 </header>
 
 <main>
@@ -454,10 +500,18 @@ HTML_PAGE = r"""<!doctype html>
             <div class="pane-label"><span>AI 纯语义视角 · 32×18 网格</span><span id="aiPaneMeta">Information Parity</span></div>
             <div class="grid-stage" id="gridStage">
               <div style="grid-column:1/-1;display:grid;place-items:center;color:var(--muted);font-size:13px">
-                等待连接 ws://127.0.0.1:8769（或点击右上角“加载第一关示例帧”预览）
+                等待连接 ws://127.0.0.1:8769（或点击右上角“示例”预览）
               </div>
             </div>
           </div>
+        </div>
+        <div class="json-drawer" id="rawJsonDrawer">
+          <div class="json-drawer-hd">
+            <span>semantic_frame JSON</span>
+            <button class="btn" onclick="copyRawJson()" id="btnCopyJson">复制</button>
+            <button class="btn" onclick="toggleRawJson(false)">关闭</button>
+          </div>
+          <pre id="rawJson">{}</pre>
         </div>
       </div>
 
@@ -483,12 +537,8 @@ HTML_PAGE = r"""<!doctype html>
       <div id="eventsArea" class="events-bar">
         <span class="ev-label">增量事件</span>
         <div class="ev-list" id="eventsList"><span class="ev-empty">本帧无增量事件</span></div>
+        <button class="btn" id="btnRawJson" onclick="toggleRawJson()" style="padding:2px 8px;font-size:11px;font-family:var(--mono)">JSON</button>
       </div>
-
-      <details class="raw-json">
-        <summary>查看原始 semantic_frame JSON</summary>
-        <pre id="rawJson">{}</pre>
-      </details>
     </div>
   </section>
 
@@ -1135,7 +1185,33 @@ function importReplayFile(input) {
   reader.readAsText(file, 'utf-8');
 }
 
+function toggleRawJson(force) {
+  const drawer = document.getElementById('rawJsonDrawer');
+  const btn = document.getElementById('btnRawJson');
+  const open = typeof force === 'boolean' ? force : !drawer.classList.contains('open');
+  drawer.classList.toggle('open', open);
+  btn.classList.toggle('active', open);
+}
+
+function copyRawJson() {
+  const txt = document.getElementById('rawJson').textContent || '{}';
+  const btn = document.getElementById('btnCopyJson');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).then(() => {
+      btn.textContent = '已复制';
+      setTimeout(() => { btn.textContent = '复制'; }, 1200);
+    }).catch(() => {});
+  }
+}
+
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const drawer = document.getElementById('rawJsonDrawer');
+    if (drawer && drawer.classList.contains('open')) {
+      toggleRawJson(false);
+      return;
+    }
+  }
   if (!replayMode) return;
   const tag = (e.target && e.target.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
