@@ -6,7 +6,8 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-GP_DIR = r"C:\Users\chunmyao\Projects\GameJack\gamejack-protocol"
+MOD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GP_DIR = os.path.join(os.path.dirname(MOD_DIR), "gamejack-protocol")
 if GP_DIR not in sys.path:
     sys.path.insert(0, GP_DIR)
 
@@ -38,7 +39,7 @@ def send_req(port, method, path, body=None, headers=None, chunked=False):
 
 
 def main():
-    tok_path = r"C:\Users\chunmyao\Projects\GameJack\wordgame-gj-mod\mcp_token_test.txt"
+    tok_path = os.path.join(MOD_DIR, "mcp_token_test.txt")
     gw.CFG.api_key = gw.load_or_create_token(tok_path)
     gw.CFG.gj_uri = "ws://127.0.0.1:8769"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), gw.MCPHttpHandler)

@@ -3,8 +3,10 @@ extends Node
 
 const PROTOCOL_VERSION = "0.3"
 const LISTEN_PORT = 8769
-const LOG_PATH = "C:/Users/chunmyao/Projects/GameJack/wordgame-gj-mod/gj_bridge.log"
+const DEFAULT_LOG_PATH = "user://gj_bridge.log"
 const MAX_LOG_BYTES = 2097152
+
+var _log_path = DEFAULT_LOG_PATH
 
 var _server = null
 var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
@@ -121,29 +123,32 @@ const STATIC_BG_GRIDS = {
 
 func _rotate_log_if_needed():
 	var f = File.new()
-	if f.file_exists(LOG_PATH) and f.open(LOG_PATH, File.READ) == OK:
+	if f.file_exists(_log_path) and f.open(_log_path, File.READ) == OK:
 		var sz = f.get_len()
 		f.close()
 		if sz > MAX_LOG_BYTES:
 			var d = Directory.new()
-			var prev_path = LOG_PATH + ".prev"
+			var prev_path = _log_path + ".prev"
 			if d.file_exists(prev_path):
 				d.remove(prev_path)
-			d.rename(LOG_PATH, prev_path)
+			d.rename(_log_path, prev_path)
 
 func _log(msg):
 	var f = File.new()
-	if f.file_exists(LOG_PATH):
-		f.open(LOG_PATH, File.READ_WRITE)
+	if f.file_exists(_log_path):
+		f.open(_log_path, File.READ_WRITE)
 		f.seek_end()
 	else:
-		f.open(LOG_PATH, File.WRITE)
+		f.open(_log_path, File.WRITE)
 	if f.is_open():
 		f.store_line("[%d] %s" % [OS.get_ticks_msec(), str(msg)])
 		f.close()
 
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
+	var env_log = OS.get_environment("GJ_LOG_PATH")
+	if env_log != "":
+		_log_path = env_log
 	_rotate_log_if_needed()
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")

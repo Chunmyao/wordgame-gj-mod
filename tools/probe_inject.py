@@ -4,8 +4,8 @@ import time
 
 GAME_DIR = r"C:\Program Files\Steam\steamapps\common\文字遊戲：第零章"
 EXE_PATH = os.path.join(GAME_DIR, "文字遊戲：第零章.exe")
-MOD_DIR = r"C:\Users\chunmyao\Projects\GameJack\wordgame-gj-mod"
-BRIDGE_LOG = os.path.join(MOD_DIR, "gj_bridge.log")
+MOD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BRIDGE_LOG = os.environ.get("GJ_LOG_PATH") or os.path.join(os.environ.get("APPDATA", ""), "文字遊戲：第零章", "gj_bridge.log")
 STDOUT_LOG = os.path.join(MOD_DIR, "godot_stdout.log")
 STDERR_LOG = os.path.join(MOD_DIR, "godot_stderr.log")
 

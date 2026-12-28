@@ -6,7 +6,7 @@ import time
 
 GAME_DIR = r"C:\Program Files\Steam\steamapps\common\文字遊戲：第零章"
 EXE_PATH = os.path.join(GAME_DIR, "文字遊戲：第零章.exe")
-MOD_DIR = r"C:\Users\chunmyao\Projects\GameJack\wordgame-gj-mod"
+MOD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPORT_PATH = os.path.join(MOD_DIR, "stage1_e2e_report.txt")
 SAMPLE_PATH = os.path.join(MOD_DIR, "samples", "stage1_frame.json")
 URI = "ws://127.0.0.1:8769"

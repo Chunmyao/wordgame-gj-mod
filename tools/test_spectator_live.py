@@ -8,7 +8,7 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 
-MOD_DIR = r"C:\Users\chunmyao\Projects\GameJack\wordgame-gj-mod"
+MOD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if MOD_DIR not in sys.path:
     sys.path.insert(0, MOD_DIR)
 

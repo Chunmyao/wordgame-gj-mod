@@ -7,8 +7,9 @@ import time
 
 GAME_DIR = r"C:\Program Files\Steam\steamapps\common\文字遊戲：第零章"
 EXE_PATH = os.path.join(GAME_DIR, "文字遊戲：第零章.exe")
-MOD_DIR = r"C:\Users\chunmyao\Projects\GameJack\wordgame-gj-mod"
-CHECK_SERVER = r"C:\Users\chunmyao\Projects\GameJack\gamejack-protocol\conformance\check_server.py"
+MOD_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GP_DIR = os.path.join(os.path.dirname(MOD_DIR), "gamejack-protocol")
+CHECK_SERVER = os.path.join(GP_DIR, "conformance", "check_server.py")
 REPORT_PATH = os.path.join(MOD_DIR, "conformance_report.txt")
 URI = "ws://127.0.0.1:8769"
 
