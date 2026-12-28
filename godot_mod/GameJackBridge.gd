@@ -7,6 +7,7 @@ const LOG_PATH = "C:/Users/chunmyao/Projects/GameJack/wordgame-gj-mod/gj_bridge.
 const MAX_LOG_BYTES = 2097152
 
 var _server = null
+var _log_file = null
 var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
 var _seat_token = ""
 var _seat_peer_id = -1
@@ -127,20 +128,32 @@ func _rotate_log_if_needed():
 				d.remove(prev_path)
 			d.rename(LOG_PATH, prev_path)
 
-func _log(msg):
+func _open_log_file():
 	var f = File.new()
 	if f.file_exists(LOG_PATH):
-		f.open(LOG_PATH, File.READ_WRITE)
-		f.seek_end()
+		if f.open(LOG_PATH, File.READ_WRITE) == OK:
+			f.seek_end()
+			_log_file = f
 	else:
-		f.open(LOG_PATH, File.WRITE)
-	if f.is_open():
-		f.store_line("[%d] %s" % [OS.get_ticks_msec(), str(msg)])
-		f.close()
+		if f.open(LOG_PATH, File.WRITE) == OK:
+			_log_file = f
+
+func _log(msg):
+	if _log_file == null or not _log_file.is_open():
+		_open_log_file()
+	if _log_file != null and _log_file.is_open():
+		_log_file.store_line("[%d] %s" % [OS.get_ticks_msec(), str(msg)])
+		_log_file.flush()
+
+func _exit_tree():
+	if _log_file != null and _log_file.is_open():
+		_log_file.close()
+		_log_file = null
 
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	_rotate_log_if_needed()
+	_open_log_file()
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")
 	_server = WebSocketServer.new()
@@ -693,14 +706,14 @@ func _build_world_state(mode_info):
 				hint_nodes.append(ht)
 		var ctrl_hints = []
 		if Global.player_status.get("has_backspace_power", false):
-			ctrl_hints.append("刪字(backspace)")
+			ctrl_hints.append(_visible_text(null, "刪字(backspace)"))
 		if Global.player_status.get("has_push_power", false):
-			ctrl_hints.append("推字/組字(move)" if Global.player_status.get("has_split_power", false) else "推字(move)")
-			ctrl_hints.append("拉字(pull_lock+move)")
+			ctrl_hints.append(_visible_text(null, "推字/組字(move)" if Global.player_status.get("has_split_power", false) else "推字(move)"))
+			ctrl_hints.append(_visible_text(null, "拉字(pull_lock+move)"))
 		if Global.player_status.get("has_split_power", false):
-			ctrl_hints.append("拆字(split)")
+			ctrl_hints.append(_visible_text(null, "拆字(split)"))
 		if Global.player_status.get("has_ctrl_z_power", false):
-			ctrl_hints.append("重置/回溯(undo)")
+			ctrl_hints.append(_visible_text(null, "重置/回溯(undo)"))
 		var hint_opt = _visible_text(null, "想找個提示")
 		if EscMenu.has_node("Container/想找個提示/WordSprite"):
 			var hws = EscMenu.get_node("Container/想找個提示/WordSprite")
@@ -1187,7 +1200,7 @@ func _build_self_public(world = null):
 		pub["pulling"] = bool(p.is_pull_locking_event)
 		if pub["pulling"] and p.get("pulling_event") != null and is_instance_valid(p.pulling_event):
 			var pe = p.pulling_event
-			pub["pulling_target"] = {"x": int(pe.nowPos.x), "y": int(pe.nowPos.y), "char": str(pe.text)}
+			pub["pulling_target"] = {"x": int(pe.nowPos.x), "y": int(pe.nowPos.y), "char": _visible_text(pe, pe.text)}
 		var dvec = {"down": Vector2(0, 1), "up": Vector2(0, -1), "left": Vector2(-1, 0), "right": Vector2(1, 0)}.get(facing, Vector2(0, 1))
 		var front_world = Vector2(int(p.nowPos.x) + int(dvec.x), int(p.nowPos.y) + int(dvec.y))
 		if not gmap.is_in_bound(front_world):

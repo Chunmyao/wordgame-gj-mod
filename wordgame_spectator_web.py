@@ -1097,7 +1097,10 @@ const es = new EventSource('/events');
 es.onmessage = (ev) => {
   let msg;
   try { msg = JSON.parse(ev.data); } catch { return; }
-  if (msg.type === 'status') {
+  if (msg.type === 'hello') {
+    document.getElementById('feed').innerHTML = '';
+    lastIntent = '';
+  } else if (msg.type === 'status') {
     const b = document.getElementById('connBadge');
     b.textContent = msg.text || (msg.connected ? '已连接' : '断开');
     b.className = 'badge ' + (msg.connected ? 'ok' : 'warn');
@@ -1284,6 +1287,7 @@ class Hub:
     def subscribe(self) -> queue.Queue[str | None]:
         q: queue.Queue[str | None] = queue.Queue(maxsize=200)
         with self.lock:
+            q.put_nowait(json.dumps({"type": "hello", "boot_id": self.boot_id}, ensure_ascii=False))
             q.put_nowait(json.dumps(self.latest_status, ensure_ascii=False))
             q.put_nowait(json.dumps({"type": "pause", "paused": self.ai_paused}, ensure_ascii=False))
             if self.history:
@@ -1318,6 +1322,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or 0)
+        if length < 0 or length > 2 * 1024 * 1024:
+            raise ValueError("Invalid Content-Length")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         payload = json.loads(raw.decode("utf-8", "replace"))
         if not isinstance(payload, dict):
