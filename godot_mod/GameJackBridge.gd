@@ -7,7 +7,6 @@ const LOG_PATH = "C:/Users/chunmyao/Projects/GameJack/wordgame-gj-mod/gj_bridge.
 const MAX_LOG_BYTES = 2097152
 
 var _server = null
-var _log_file = null
 var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
 var _seat_token = ""
 var _seat_peer_id = -1
@@ -128,32 +127,20 @@ func _rotate_log_if_needed():
 				d.remove(prev_path)
 			d.rename(LOG_PATH, prev_path)
 
-func _open_log_file():
+func _log(msg):
 	var f = File.new()
 	if f.file_exists(LOG_PATH):
-		if f.open(LOG_PATH, File.READ_WRITE) == OK:
-			f.seek_end()
-			_log_file = f
+		f.open(LOG_PATH, File.READ_WRITE)
+		f.seek_end()
 	else:
-		if f.open(LOG_PATH, File.WRITE) == OK:
-			_log_file = f
-
-func _log(msg):
-	if _log_file == null or not _log_file.is_open():
-		_open_log_file()
-	if _log_file != null and _log_file.is_open():
-		_log_file.store_line("[%d] %s" % [OS.get_ticks_msec(), str(msg)])
-		_log_file.flush()
-
-func _exit_tree():
-	if _log_file != null and _log_file.is_open():
-		_log_file.close()
-		_log_file = null
+		f.open(LOG_PATH, File.WRITE)
+	if f.is_open():
+		f.store_line("[%d] %s" % [OS.get_ticks_msec(), str(msg)])
+		f.close()
 
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
 	_rotate_log_if_needed()
-	_open_log_file()
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")
 	_server = WebSocketServer.new()
