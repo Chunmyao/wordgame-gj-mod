@@ -161,13 +161,17 @@ func _gen_token(prefix):
 	randomize()
 	return "%s_%08x%08x" % [prefix, randi(), randi()]
 
+func _release_idle_accept():
+	Input.action_release("ui_accept")
+	_emit_action_event("ui_accept", false)
+
 func _on_idle_frame():
 	if _pending_idle_accept:
 		_pending_idle_accept = false
 		Input.action_release("ui_accept")
 		_emit_action_event("ui_accept", false)
 		Input.action_press("ui_accept")
-		_held_actions["ui_accept"] = 2
+		call_deferred("_release_idle_accept")
 		_log("idle_frame: triggered ui_accept for esc_hint_wait")
 
 func _physics_process(_delta):
