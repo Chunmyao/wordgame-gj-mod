@@ -1,6 +1,6 @@
 # 《文字游戏》GameJack 桥接插件（Godot 3.3.2）
 
-[[https://img.shields.io/badge/Steam-Word%20Game%3A%20Episode%200%20(Free]-1b2838?logo=steam&logoColor=white)](https://store.steampowered.com/app/1507970/)
+[[https://img.shields.io/badge/Steam-Word%20Game%3A%20Episode%200%20%28Free%29-1b2838?logo=steam&logoColor=white]](https://store.steampowered.com/app/1507970/)
 
 这是一个面向 Team9《文字游戏》（当前以免费前传《文字游戏：第零章》为首发验证目标）的 **GameJack v0.3** 语义原生桥接适配器。
 
