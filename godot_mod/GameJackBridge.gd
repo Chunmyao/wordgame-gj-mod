@@ -24,6 +24,9 @@ var _settle_action = ""
 var _pending_idle_accept = false
 var _last_push_ms = 0
 var _push_interval_ms = 120
+var _stale_push_interval_ms = 450
+var _last_pushed_mode = ""
+var _last_pushed_stale = false
 var _prev_pos = null
 var _prev_dir = null
 var _prev_map_name = null
@@ -44,6 +47,7 @@ var _pending_pull_check = 0
 var _pull_failed_flag = false
 var _pull_auto_unlocked_flag = false
 var _saw_push_anim = false
+var _saw_backspace_fail = false
 var _last_settled_action = ""
 var _action_before_pos = null
 var _action_before_facing = ""
@@ -190,12 +194,13 @@ func _physics_process(_delta):
 
 	if _settle_active:
 		var gmap_s = Global.game_map if Global != null else null
-		if not _saw_push_anim and gmap_s != null and is_instance_valid(gmap_s) and gmap_s.player != null and is_instance_valid(gmap_s.player):
+		if gmap_s != null and is_instance_valid(gmap_s) and gmap_s.player != null and is_instance_valid(gmap_s.player):
 			for pc_s in gmap_s.player.get_children():
 				var pcn = str(pc_s.name)
-				if pcn == "Push" or pcn.begins_with("@Push@"):
+				if not _saw_push_anim and (pcn == "Push" or pcn.begins_with("@Push@")):
 					_saw_push_anim = true
-					break
+				elif not _saw_backspace_fail and (pcn.begins_with("Backspace_fail") or pcn.find("Backspace_fail") >= 0):
+					_saw_backspace_fail = true
 		if _settle_max_frames > 0:
 			_settle_max_frames -= 1
 		if _settle_min_frames > 0:
@@ -217,6 +222,7 @@ func _physics_process(_delta):
 			_maybe_push_state(true)
 			_last_settled_action = ""
 			_saw_push_anim = false
+			_saw_backspace_fail = false
 
 func _process(_delta):
 	if _server != null and _server.is_listening():
@@ -227,6 +233,9 @@ func _process(_delta):
 
 	var now = OS.get_ticks_msec()
 	if now - _last_push_ms >= _push_interval_ms:
+		var mi_p = _get_mode_info()
+		if mi_p.stale and _last_pushed_stale and mi_p.mode == _last_pushed_mode and (now - _last_push_ms) < _stale_push_interval_ms:
+			return
 		_last_push_ms = now
 		_maybe_push_state(false)
 
@@ -1018,17 +1027,78 @@ func _build_world_state(mode_info):
 					"moving": bool(ev.isMoving())
 				})
 
-		# Pass 3: Player (render as human-visible 「我」, or 「你」 in end_credit_scene)
-		if gmap.player != null and is_instance_valid(gmap.player) and vp_rect.has_point(gmap.player.nowPos):
-			var plx = int(gmap.player.nowPos.x) - vp_x
-			var ply = int(gmap.player.nowPos.y) - vp_y
-			if ply >= 0 and ply < vp_h and plx >= 0 and plx < vp_w:
-				var pch = "我"
-				if gmap.player.has_node("WordSprite"):
-					var pws = gmap.player.get_node("WordSprite")
-					if pws.visible and str(pws.text) != "":
-						pch = _visible_text(pws, pws.text)
-				grid_arr[ply][plx] = pch
+		# Pass 2.5: Visible end-credit QR code sprite (prevents invisible wall confusion)
+		var cur_root = get_tree().current_scene
+		if cur_root != null:
+			for qr_name in ["qq_qrcode2", "qq_qrcode"]:
+				if cur_root.has_node(qr_name):
+					var qr = cur_root.get_node(qr_name)
+					if qr is Sprite and qr.is_visible_in_tree() and qr.modulate.a > 0.01 and qr.texture != null:
+						if qr.material is ShaderMaterial:
+							var qt = qr.material.get_shader_param("time")
+							if qt != null and float(qt) <= 0.05:
+								continue
+						var tex_sz = qr.texture.get_size() * qr.scale
+						var tl = qr.global_position + qr.offset * qr.scale
+						if qr.centered:
+							tl -= tex_sz * 0.5
+						var qx0 = int(floor(tl.x / cell_w))
+						var qy0 = int(floor(tl.y / cell_h))
+						var qw = int(max(1, round(tex_sz.x / cell_w)))
+						var qh = int(max(1, round(tex_sz.y / cell_h)))
+						for qy in range(qy0, qy0 + qh):
+							var qly = qy - vp_y
+							if qly < 0 or qly >= vp_h:
+								continue
+							for qx in range(qx0, qx0 + qw):
+								var qlx = qx - vp_x
+								if qlx < 0 or qlx >= vp_w:
+									continue
+								grid_arr[qly][qlx] = "■"
+						var qr_short = _visible_text(null, "二維碼")
+						if qw >= 3:
+							var mid_ly = qy0 + int(qh / 2) - vp_y
+							var start_lx = qx0 + int((qw - qr_short.length()) / 2) - vp_x
+							if mid_ly >= 0 and mid_ly < vp_h:
+								for qci in range(qr_short.length()):
+									var qlxc = start_lx + qci
+									if qlxc >= 0 and qlxc < vp_w:
+										grid_arr[mid_ly][qlxc] = qr_short.substr(qci, 1)
+						world["qr_code_rect"] = {
+							"x": qx0,
+							"y": qy0,
+							"w": qw,
+							"h": qh,
+							"label": _visible_text(null, "QQ群二維碼")
+						}
+						break
+
+		# Pass 3: Player (render only when visible to human; align animated offset if diverged from nowPos)
+		if gmap.player != null and is_instance_valid(gmap.player):
+			var pl = gmap.player
+			var p_vis = pl.is_visible_in_tree() and pl.modulate.a > 0.01
+			if p_vis:
+				var has_sp = pl.has_node("Sprite")
+				var has_ws = pl.has_node("WordSprite")
+				if has_sp or has_ws:
+					var sp_vis = has_sp and pl.get_node("Sprite").is_visible_in_tree() and pl.get_node("Sprite").modulate.a > 0.01
+					var ws_vis = has_ws and pl.get_node("WordSprite").is_visible_in_tree() and pl.get_node("WordSprite").modulate.a > 0.01
+					if not sp_vis and not ws_vis:
+						p_vis = false
+			if p_vis:
+				var p_cell = pl.nowPos
+				if pl.position.distance_to(Vector2(pl.nowPos.x * cell_w, pl.nowPos.y * cell_h)) > cell_w * 1.1:
+					p_cell = Vector2(int(round(pl.position.x / cell_w)), int(round(pl.position.y / cell_h)))
+				if vp_rect.has_point(p_cell):
+					var plx = int(p_cell.x) - vp_x
+					var ply = int(p_cell.y) - vp_y
+					if ply >= 0 and ply < vp_h and plx >= 0 and plx < vp_w:
+						var pch = "我"
+						if pl.has_node("WordSprite"):
+							var pws = pl.get_node("WordSprite")
+							if pws.is_visible_in_tree() and str(pws.text) != "":
+								pch = _visible_text(pws, pws.text)
+						grid_arr[ply][plx] = pch
 
 		var rows = []
 		for r in grid_arr:
@@ -1127,8 +1197,10 @@ func _build_world_state(mode_info):
 		if UI != null and bool(UI.get("is_esc_hint_active")):
 			world["esc_hint_visible"] = true
 
-		# Backspace fail animation detection (nosword / Backspace_fail child on player)
-		if gmap.player != null and is_instance_valid(gmap.player):
+		# Backspace fail animation detection (latched during settle window + live child check)
+		if _saw_backspace_fail:
+			world["backspace_failed"] = true
+		elif gmap.player != null and is_instance_valid(gmap.player):
 			for pc in gmap.player.get_children():
 				if str(pc.name).begins_with("Backspace_fail") or str(pc.name).find("Backspace_fail") >= 0:
 					world["backspace_failed"] = true
@@ -1159,8 +1231,13 @@ func _build_world_state(mode_info):
 		# Falling background, eye opening, dark vignette, ground type & save hint
 		if gmap.has_node("falling") and gmap.get_node("falling").visible:
 			world["falling_animation"] = true
+			world["scene_effect"] = "falling_shaft"
+			world["scene_effect_desc"] = "两侧岩窟壁高速向上滚动，玩家悬空坠落中"
 		if gmap.has_node("slime_cave_eye") and gmap.get_node("slime_cave_eye").visible:
 			world["eye_opening"] = true
+			if not world.has("scene_effect"):
+				world["scene_effect"] = "eye_opening"
+				world["scene_effect_desc"] = "黑暗中缓缓睁开双眼"
 		if gmap.has_node("Dark/Sprite") and gmap.get_node("Dark/Sprite").is_visible_in_tree():
 			world["dark_vignette"] = true
 		var wtype = str(gmap.get("walk_type")) if gmap.get("walk_type") != null else ""
@@ -1367,6 +1444,8 @@ func _maybe_push_state(force):
 	if not force and sig == _last_state_sig and _recent_se_queue.empty():
 		return
 	_last_state_sig = sig
+	_last_pushed_mode = mode_info.mode
+	_last_pushed_stale = bool(mode_info.stale)
 	var diff_evs = _collect_diff_events(world, pub)
 	_frame_id += 1
 	for dev in diff_evs:
@@ -1555,6 +1634,7 @@ func _handle_action(id, msg):
 				_action_before_pos = {"x": int(pa.nowPos.x), "y": int(pa.nowPos.y)}
 				_action_before_facing = dmap_a.get(int(pa.direction), "down")
 			_saw_push_anim = false
+			_saw_backspace_fail = false
 			_settle_active = true
 			_settle_action = action
 			_settle_min_frames = 5 if action == "pull_lock" else 4
