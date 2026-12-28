@@ -207,6 +207,9 @@ jobs:
         run: |
           ls -lh release-assets
           cat > release_notes.md <<'EOF'
+          ## 游戏获取（Steam）
+          免费 [《文字遊戲：第零章》](https://store.steampowered.com/app/1507970/_/)
+
           ## 使用方式（Steam 版《文字遊戲：第零章》）
 
           1. **下载运行**

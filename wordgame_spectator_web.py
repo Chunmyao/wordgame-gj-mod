@@ -2413,8 +2413,9 @@ def main() -> None:
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
-    url = f"http://{args.host}:{args.port}"
-    print(f"WordGame Spectator Web running at {url} -> {args.uri}", flush=True)
+    open_host = "127.0.0.1" if args.host in ("0.0.0.0", "::", "") else args.host
+    url = f"http://{open_host}:{args.port}"
+    print(f"WordGame Spectator Web running at {url} (bind {args.host}:{args.port}) -> {args.uri}", flush=True)
     if args.open_browser and not args.no_browser:
         try:
             webbrowser.open(url)
