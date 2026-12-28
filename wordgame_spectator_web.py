@@ -521,6 +521,7 @@ HTML_PAGE = r"""<!doctype html>
   <span class="badge" id="connBadge">连接中…</span>
   <span class="badge ok" id="pauseBadge">AI 运行中</span>
   <button class="btn primary" id="btnConnectAi" onclick="openAiModal()">接入 AI</button>
+  <button class="btn" id="btnToggleLang" onclick="toggleLang()" title="切换游戏内简体/繁体中文">简/繁</button>
   <div class="btn-group">
     <span class="grp-lbl">视图</span>
     <button class="btn" id="btnCapture" onclick="toggleHumanCapture()">同屏对比</button>
@@ -940,6 +941,12 @@ async function togglePause() {
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({paused: !isPaused})
   });
+}
+
+async function toggleLang() {
+  try {
+    await fetch('/toggle-lang', { method: 'POST' });
+  } catch {}
 }
 
 function renderPause(p) {
@@ -2085,6 +2092,7 @@ class Hub:
 
 HUB = Hub()
 AI_DRIVER = BuiltinAIDriver(HUB)
+PENDING_WS_CMDS: queue.Queue[dict[str, Any]] = queue.Queue()
 DEFAULT_GJ_URI = "ws://127.0.0.1:8769"
 MCP_CFG: dict[str, Any] = {
     "ws_uri": DEFAULT_GJ_URI,
@@ -2263,6 +2271,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "paused": HUB.set_paused(paused)})
             return
 
+        if self.path == "/toggle-lang":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            PENDING_WS_CMDS.put({"type": "toggle_lang"})
+            self._send_json({"ok": True})
+            return
+
         if self.path == "/directive":
             try:
                 payload = self._read_json()
@@ -2356,8 +2372,14 @@ async def spectator_loop(uri: str) -> None:
                     continue
                 HUB.emit({"type": "status", "connected": True, "text": "已连接 · 纯语义实时观战"})
                 while True:
+                    while not PENDING_WS_CMDS.empty():
+                        try:
+                            cmd = PENDING_WS_CMDS.get_nowait()
+                            await ws.send(json.dumps(cmd, ensure_ascii=False))
+                        except queue.Empty:
+                            break
                     try:
-                        raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+                        raw = await asyncio.wait_for(ws.recv(), timeout=0.2)
                     except asyncio.TimeoutError:
                         continue
                     msg = json.loads(raw)

@@ -387,6 +387,13 @@ func _on_data_received(id):
 			_handle_get_state(id, msg)
 		"semantic_action":
 			_handle_action(id, msg)
+		"toggle_lang":
+			if Global != null:
+				Global.is_simplified = not bool(Global.get("is_simplified"))
+				_send_json(id, {"type": "lang_toggled", "simplified": bool(Global.get("is_simplified"))})
+				_maybe_push_state(true)
+			else:
+				_send_json(id, {"type": "error", "error": "no_global", "detail": "Global autoload unavailable."})
 		"ping":
 			_send_json(id, {"type": "pong", "ts": OS.get_ticks_msec()})
 		_:
@@ -546,12 +553,16 @@ func _build_available_actions(mode_info):
 		actions.append({"action": "right", "label": "向右选择", "desc": "切换标题菜单选项。", "params": {}})
 		actions.append({"action": "accept", "label": "确认", "desc": "确认当前选中的菜单项。", "params": {}})
 		actions.append({"action": "cancel", "label": "退出菜单", "desc": "打开离开确认菜单。", "params": {}})
+		if Global != null and bool(Global.get("has_ts_mode")):
+			actions.append({"action": "toggle_lang", "label": "切换简繁", "desc": "触发 ui_translate (X) 即时切换简体/繁体中文。", "params": {}})
 		return actions
 	if mode == "title_settings" or mode == "title_leave" or mode == "esc_menu" or mode == "esc_exit_dialog":
 		actions.append({"action": "up", "label": "向上", "desc": "向上移动菜单光标。", "params": {}})
 		actions.append({"action": "down", "label": "向下", "desc": "向下移动菜单光标。", "params": {}})
 		actions.append({"action": "accept", "label": "确认", "desc": "确认当前选项。", "params": {}})
 		actions.append({"action": "cancel", "label": "返回", "desc": "关闭或返回上一级菜单。", "params": {}})
+		if Global != null and bool(Global.get("has_ts_mode")) and (mode == "title_settings" or mode == "esc_menu"):
+			actions.append({"action": "toggle_lang", "label": "切换简繁", "desc": "触发 ui_translate (X) 即时切换简体/繁体中文。", "params": {}})
 		return actions
 	if mode == "esc_hint_wait":
 		actions.append({"action": "accept", "label": "确认提示", "desc": "确认提示末尾 ▼，返回暂停菜单。", "params": {}})
@@ -594,6 +605,9 @@ func _build_available_actions(mode_info):
 			actions.append({"action": "split", "label": "拆字", "desc": "使用四目头盔拆分文字（Tab）。", "params": {}})
 		if Global.player_status.get("has_ctrl_z_power", false):
 			actions.append({"action": "undo", "label": "回溯", "desc": "使用安度药水重置当前动作（Ctrl+Z）。", "params": {}})
+		actions.append({"action": "save", "label": "手动存档", "desc": "按下 Ctrl+S 触发手动存档。", "params": {}})
+		if Global != null and bool(Global.get("has_ts_mode")):
+			actions.append({"action": "toggle_lang", "label": "切换简繁", "desc": "触发 ui_translate (X) 即时切换简体/繁体中文。", "params": {}})
 		actions.append({"action": "menu", "label": "打开菜单", "desc": "打开 Esc 暂停与提示菜单。", "params": {}})
 		actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
 		return actions
@@ -1607,6 +1621,17 @@ func _handle_action(id, msg):
 			else:
 				err_code = "illegal_action"
 				detail = "ctrl_z power not unlocked"
+		"save":
+			_tap_action("ui_ctrl")
+			_tap_action("ui_s")
+			ok = true
+		"toggle_lang":
+			if Global != null and bool(Global.get("has_ts_mode")):
+				_tap_action("ui_translate")
+				ok = true
+			else:
+				err_code = "illegal_action"
+				detail = "has_ts_mode is disabled"
 		_:
 			err_code = "illegal_action"
 			detail = "Unsupported action: " + action
