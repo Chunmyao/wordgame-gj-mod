@@ -450,6 +450,12 @@ func _is_esc_hint_waiting_accept():
 	var last = container.get_child(cnt - 1)
 	return last != null and last.get("text") != null and str(last.get("text")) == "▼"
 
+func _is_ui_fade_playing():
+	return UI != null and UI.has_node("AnimationPlayer") and UI.get_node("AnimationPlayer").is_playing()
+
+func _is_ui_whirl_playing():
+	return UI != null and UI.has_node("ScreenEffect2/EffectPlayer") and UI.get_node("ScreenEffect2/EffectPlayer").is_playing()
+
 func _get_mode_info():
 	var scene_name = _get_current_scene_name()
 	var cur = get_tree().current_scene
@@ -464,7 +470,7 @@ func _get_mode_info():
 
 	if InputSystem != null and bool(InputSystem.get("is_lock")):
 		return {"mode": "transition", "reason": "input_locked", "stale": true}
-	if UI != null and ((UI.has_node("FadePanel") and UI.get_node("FadePanel").visible) or (UI.has_node("ScreenEffect2") and UI.get_node("ScreenEffect2").visible)):
+	if _is_ui_fade_playing() or _is_ui_whirl_playing():
 		return {"mode": "transition", "reason": "screen_transition", "stale": true}
 
 	if EscMenu != null and EscMenu.is_open:
@@ -758,7 +764,7 @@ func _build_world_state(mode_info):
 					ev_shaking = true
 				if ev_shaking:
 					world["screen_shake"] = true
-				if UI != null and UI.has_node("FadePanel") and UI.get_node("FadePanel").visible:
+				if _is_ui_fade_playing():
 					world["screen_fade"] = true
 				if Sound != null and Sound.get("BGM") != null and is_instance_valid(Sound.BGM) and Sound.BGM.playing and str(Sound.get("current_bgm_path")) != "":
 					world["bgm"] = str(Sound.current_bgm_path).get_file().get_basename()
@@ -1159,9 +1165,9 @@ func _build_world_state(mode_info):
 		if UI != null and UI.has_node("上下橫條/提示區/存檔提示/AnimationPlayer"):
 			if UI.get_node("上下橫條/提示區/存檔提示/AnimationPlayer").is_playing():
 				world["save_hint_visible"] = true
-		if UI != null and UI.has_node("FadePanel") and UI.get_node("FadePanel").visible:
+		if _is_ui_fade_playing():
 			world["screen_fade"] = true
-		if UI != null and UI.has_node("ScreenEffect2") and UI.get_node("ScreenEffect2").visible:
+		if _is_ui_whirl_playing():
 			world["screen_whirl"] = true
 	if Sound != null and Sound.get("BGM") != null and is_instance_valid(Sound.BGM) and Sound.BGM.playing and str(Sound.get("current_bgm_path")) != "":
 		world["bgm"] = str(Sound.current_bgm_path).get_file().get_basename()
