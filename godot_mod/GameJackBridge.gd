@@ -4,6 +4,7 @@ extends Node
 const PROTOCOL_VERSION = "0.3"
 const LISTEN_PORT = 8769
 const LOG_PATH = "C:/Users/chunmyao/Projects/GameJack/wordgame-gj-mod/gj_bridge.log"
+const MAX_LOG_BYTES = 2097152
 
 var _server = null
 var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
@@ -114,6 +115,18 @@ const STATIC_BG_GRIDS = {
 	]
 }
 
+func _rotate_log_if_needed():
+	var f = File.new()
+	if f.file_exists(LOG_PATH) and f.open(LOG_PATH, File.READ) == OK:
+		var sz = f.get_len()
+		f.close()
+		if sz > MAX_LOG_BYTES:
+			var d = Directory.new()
+			var prev_path = LOG_PATH + ".prev"
+			if d.file_exists(prev_path):
+				d.remove(prev_path)
+			d.rename(LOG_PATH, prev_path)
+
 func _log(msg):
 	var f = File.new()
 	if f.file_exists(LOG_PATH):
@@ -127,6 +140,7 @@ func _log(msg):
 
 func _ready():
 	pause_mode = Node.PAUSE_MODE_PROCESS
+	_rotate_log_if_needed()
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")
 	_server = WebSocketServer.new()
@@ -480,7 +494,7 @@ func _get_mode_info():
 		if player != null and is_instance_valid(player) and Global.get_game_condition("被巨人抓住中"):
 			if player.isCooldowning():
 				return {"mode": "transition", "reason": "player_busy", "stale": true}
-			return {"mode": "map_explore", "reason": "", "stale": false}
+			return {"mode": "map_explore", "reason": "", "stale": false, "restricted": "grabbed"}
 		if gmap.is_any_event_running():
 			if _event_running_frames >= 4:
 				return {"mode": "cutscene", "reason": "event_running", "stale": true}
@@ -493,7 +507,7 @@ func _get_mode_info():
 			if Global.get_game_condition("落下中"):
 				if player.isCooldowning():
 					return {"mode": "transition", "reason": "player_busy", "stale": true}
-				return {"mode": "map_explore", "reason": "", "stale": false}
+				return {"mode": "map_explore", "reason": "", "stale": false, "restricted": "falling"}
 			if not player.can_move() or player.isMoving() or player.isCooldowning():
 				return {"mode": "transition", "reason": "player_busy", "stale": true}
 			return {"mode": "map_explore", "reason": "", "stale": false}
@@ -530,6 +544,17 @@ func _build_available_actions(mode_info):
 		actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
 		return actions
 	if mode == "map_explore":
+		var restricted = str(mode_info.get("restricted", ""))
+		if restricted == "grabbed" or restricted == "falling":
+			var mv_label = "挣扎" if restricted == "grabbed" else "转身"
+			var mv_desc = "被巨人抓住中，输入方向挣扎。" if restricted == "grabbed" else "落下中，仅可改变朝向。"
+			actions.append({"action": "move", "label": mv_label, "desc": mv_desc, "params": {
+				"direction": {"type": "enum", "values": ["up", "down", "left", "right"]}
+			}})
+			if Global.player_status.get("has_backspace_power", false):
+				actions.append({"action": "backspace", "label": "删字", "desc": "尝试挥剑删字。", "params": {}})
+			actions.append({"action": "wait", "label": "等待", "desc": "保持原地等待状态更新。", "params": {}})
+			return actions
 		actions.append({"action": "move", "label": "转身或移动", "desc": "向指定方向转身或前进一步；若与当前 facing 不同，本次仅原地转身不位移（批量移动请多算 1 步）。", "params": {
 			"direction": {"type": "enum", "values": ["up", "down", "left", "right"]}
 		}})
@@ -551,6 +576,18 @@ func _build_available_actions(mode_info):
 	# Transition / typing / cutscene
 	actions.append({"action": "wait", "label": "等待", "desc": "当前正在演出或过渡中，请等待完成。", "params": {}})
 	return actions
+
+func _visible_text(node, raw_text):
+	var txt = str(raw_text) if raw_text != null else ""
+	if txt == "" or Global == null or not bool(Global.get("is_simplified")):
+		return txt
+	if node != null and is_instance_valid(node):
+		var st = node.get("simplified_text")
+		if st != null and str(st) != "":
+			return str(st)
+	if Global.has_method("t_to_s"):
+		return str(Global.t_to_s(txt))
+	return txt
 
 func _color_hex(c):
 	if typeof(c) != TYPE_COLOR:
@@ -599,16 +636,16 @@ func _build_world_state(mode_info):
 			var raw_sidx = int(cur.get("now_setting_index")) if cur.get("now_setting_index") != null else 4
 			var hide_ts = bool(Global.get("is_steam_lang_zh")) if Global != null else false
 			var s_opts = [
-				"音效：%s" % vol_labels[se_lv],
-				"音樂：%s" % vol_labels[bgm_lv],
-				"亮度：%s" % light_labels[light_lv]
+				_visible_text(null, "音效：%s" % vol_labels[se_lv]),
+				_visible_text(null, "音樂：%s" % vol_labels[bgm_lv]),
+				_visible_text(null, "亮度：%s" % light_labels[light_lv])
 			]
 			var mapped_sidx = raw_sidx
 			if not hide_ts:
-				s_opts.append("簡繁切換：%s" % ts_labels[ts_on])
-				s_opts.append("返回")
+				s_opts.append(_visible_text(null, "簡繁切換：%s" % ts_labels[ts_on]))
+				s_opts.append(_visible_text(null, "返回"))
 			else:
-				s_opts.append("返回")
+				s_opts.append(_visible_text(null, "返回"))
 				if raw_sidx >= 4:
 					mapped_sidx = 3
 			world["ui"] = {
@@ -628,6 +665,8 @@ func _build_world_state(mode_info):
 		var opts = ["開始冒險", "繼續冒險", "調整設定", "願望清單"] if has_save else ["開始冒險", "調整設定", "願望清單"]
 		if Global.no_steam and opts.size() > 0 and opts[opts.size() - 1] == "願望清單":
 			opts.pop_back()
+		for oi in range(opts.size()):
+			opts[oi] = _visible_text(null, opts[oi])
 		world["ui"] = {
 			"kind": mode_info.mode,
 			"options": opts,
@@ -649,7 +688,7 @@ func _build_world_state(mode_info):
 			var ht = ""
 			for ch in EscMenu.get_node("Container/提示").get_children():
 				if ch.get("text") != null:
-					ht += str(ch.get("text"))
+					ht += _visible_text(ch, ch.get("text"))
 			if ht != "":
 				hint_nodes.append(ht)
 		var ctrl_hints = []
@@ -662,18 +701,19 @@ func _build_world_state(mode_info):
 			ctrl_hints.append("拆字(split)")
 		if Global.player_status.get("has_ctrl_z_power", false):
 			ctrl_hints.append("重置/回溯(undo)")
-		var hint_opt = "想找個提示"
+		var hint_opt = _visible_text(null, "想找個提示")
 		if EscMenu.has_node("Container/想找個提示/WordSprite"):
-			var hws_txt = str(EscMenu.get_node("Container/想找個提示/WordSprite").get("text"))
+			var hws = EscMenu.get_node("Container/想找個提示/WordSprite")
+			var hws_txt = _visible_text(hws, hws.get("text"))
 			if hws_txt != "":
 				hint_opt = hws_txt
 		world["ui"] = {
 			"kind": mode_info.mode,
-			"murmur": str(EscMenu.murmur_text),
+			"murmur": _visible_text(null, EscMenu.murmur_text),
 			"revealed_hints": hint_nodes,
 			"controls_hint": ctrl_hints,
 			"selected_index": int(EscMenu.now_select_index),
-			"options": [hint_opt, "繼續冒險", "離開遊戲"]
+			"options": [hint_opt, _visible_text(null, "繼續冒險"), _visible_text(null, "離開遊戲")]
 		}
 		return world
 
@@ -681,6 +721,48 @@ func _build_world_state(mode_info):
 	if gmap != null and is_instance_valid(gmap):
 		world["map_name"] = str(Global.now_map_name)
 		world["section_name"] = str(Global.now_game_section) if Global.now_game_section != null else ""
+
+		# Full-screen ending VideoPlayer covers the entire 1920x1080 map: omit occluded grid_rows for Information Parity & token savings
+		if gmap.has_node("VideoPlayer"):
+			var vpl = gmap.get_node("VideoPlayer")
+			if vpl.visible and vpl.is_playing():
+				var vpos = float(vpl.stream_position)
+				world["ending_video_playing"] = true
+				world["ending_video_time"] = stepify(vpos, 0.5)
+				var use_sc = (Global != null and bool(Global.get("is_simplified")))
+				var cue_idx = -1
+				var cue_text = ""
+				for ci in range(ENDING_VIDEO_CUES.size()):
+					var c = ENDING_VIDEO_CUES[ci]
+					if vpos >= float(c["t"]) and vpos <= float(c["end"]):
+						cue_idx = ci
+						cue_text = str(c["sc"]) if use_sc else str(c["tc"])
+						break
+				world["ending_video_cue_index"] = cue_idx
+				if cue_text != "":
+					world["ending_video_caption"] = cue_text
+					world["dialogue_text"] = cue_text
+				if gmap.player != null and is_instance_valid(gmap.player):
+					for pc in gmap.player.get_children():
+						if str(pc.name).begins_with("Backspace_fail") or str(pc.name).find("Backspace_fail") >= 0:
+							world["backspace_failed"] = true
+							break
+				var ev_shaking = false
+				if gmap.player != null and is_instance_valid(gmap.player) and gmap.player.has_node("Camera"):
+					var cam_ev = gmap.player.get_node("Camera")
+					var tsf_ev = cam_ev.get("total_shake_frame")
+					var nsf_ev = cam_ev.get("now_shake_frame")
+					if tsf_ev != null and float(tsf_ev) > 0.0 and (nsf_ev == null or float(nsf_ev) <= float(tsf_ev)):
+						ev_shaking = true
+				if UI != null and UI.has_node("ShakeEffect") and UI.get_node("ShakeEffect").visible:
+					ev_shaking = true
+				if ev_shaking:
+					world["screen_shake"] = true
+				if UI != null and UI.has_node("FadePanel") and UI.get_node("FadePanel").visible:
+					world["screen_fade"] = true
+				if Sound != null and Sound.get("BGM") != null and is_instance_valid(Sound.BGM) and Sound.BGM.playing and str(Sound.get("current_bgm_path")) != "":
+					world["bgm"] = str(Sound.current_bgm_path).get_file().get_basename()
+				return world
 
 		# Clip strictly to the active 32x18 camera viewport (Information Parity: match human screen)
 		var cell_sz = gmap.get_cell_size() if gmap.has_method("get_cell_size") else Vector2(60, 60)
@@ -748,7 +830,7 @@ func _build_world_state(mode_info):
 						if wx >= 0 and wx < brow.length():
 							var bch = brow.substr(wx, 1)
 							if bch != "＿" and not _is_occluded(occluders, (wx + 0.5) * cell_w, (wy + 0.5) * cell_h, 0):
-								grid_arr[gy][gx] = bch
+								grid_arr[gy][gx] = _visible_text(null, bch)
 
 		# Visual-only annotations: standalone decorative WordSprites (buildings/signs/trees) + interactive events + TopLayer fixed text
 		# STRICTLY DO NOT read gmap.sentence_rules or unrevealed event commands/conditions!
@@ -772,7 +854,7 @@ func _build_world_state(mode_info):
 				continue
 			if top_layer != null and top_layer.is_a_parent_of(ws):
 				continue
-			var wtxt = str(ws.get("text")) if ws.get("text") != null else ""
+			var wtxt = _visible_text(ws, ws.get("text"))
 			if wtxt == "":
 				continue
 			var wpos = gmap.world_to_map(ws.global_position)
@@ -827,8 +909,12 @@ func _build_world_state(mode_info):
 			if not is_top and not is_typed and not is_end:
 				if _is_occluded(occluders, (int(pos.x) + 0.5) * cell_w, (int(pos.y) + 0.5) * cell_h, int(ev.z_index)):
 					continue
-			if ev.text:
-				grid_arr[ly][lx] = str(ev.text)
+			var ev_disp_node = ev
+			if ev.has_node("WordSprite") and (ev.get("simplified_text") == null or str(ev.get("simplified_text")) == ""):
+				ev_disp_node = ev.get_node("WordSprite")
+			var ev_disp = _visible_text(ev_disp_node, ev.text)
+			if ev_disp != "":
+				grid_arr[ly][lx] = ev_disp
 			var col = "#ffffff"
 			var eff_alpha = float(ev.modulate.a)
 			if ev.has_node("WordSprite"):
@@ -877,12 +963,12 @@ func _build_world_state(mode_info):
 								grid_arr[ly + 1][lx] = "也"
 					else:
 						anim_tag = "helmet_zip"
-			if is_typed and ev.text and not is_end:
+			if is_typed and ev_disp != "" and not is_end:
 				if not typed_rows.has(ly):
 					typed_rows[ly] = {}
-				typed_rows[ly][lx] = str(ev.text)
+				typed_rows[ly][lx] = ev_disp
 			if col != "#ffffff" or rot != 0 or is_typed or is_end or is_glowing or is_translucent or anim_tag != "":
-				var cell_ch = str(ev.text) if ev.text else str(grid_arr[ly][lx])
+				var cell_ch = ev_disp if ev_disp != "" else str(grid_arr[ly][lx])
 				var cell_meta = {
 					"x": vp_x + lx,
 					"y": vp_y + ly,
@@ -911,13 +997,13 @@ func _build_world_state(mode_info):
 					var clx = cwx - vp_x
 					var cly = cwy - vp_y
 					if cly >= 0 and cly < vp_h and clx >= 0 and clx < vp_w:
-						grid_arr[cly][clx] = str(ec.get("text"))
+						grid_arr[cly][clx] = _visible_text(ec, ec.get("text"))
 			# Moving NPC / enemy facing & state
-			if not is_typed and not is_end and ev.text and (ev.isMoving() or (ev.get("move_speed") != null and int(ev.get("move_speed")) > 0 and ev.get("loop_move_route") != null and str(ev.get("loop_move_route")) != "")):
+			if not is_typed and not is_end and ev_disp != "" and (ev.isMoving() or (ev.get("move_speed") != null and int(ev.get("move_speed")) > 0 and ev.get("loop_move_route") != null and str(ev.get("loop_move_route")) != "")):
 				moving_entities.append({
 					"x": vp_x + lx,
 					"y": vp_y + ly,
-					"char": str(ev.text),
+					"char": ev_disp,
 					"facing": dmap_e.get(int(ev.direction), "down"),
 					"moving": bool(ev.isMoving())
 				})
@@ -931,7 +1017,7 @@ func _build_world_state(mode_info):
 				if gmap.player.has_node("WordSprite"):
 					var pws = gmap.player.get_node("WordSprite")
 					if pws.visible and str(pws.text) != "":
-						pch = str(pws.text)
+						pch = _visible_text(pws, pws.text)
 				grid_arr[ply][plx] = pch
 
 		var rows = []
@@ -1060,26 +1146,7 @@ func _build_world_state(mode_info):
 			if hl_chars != "":
 				world["highlight_text"] = hl_chars
 
-		# Ending cutscene VideoPlayer (synced to live VideoPlayer.stream_position), falling background, eye opening, dark vignette, ground type & save hint
-		if gmap.has_node("VideoPlayer"):
-			var vpl = gmap.get_node("VideoPlayer")
-			if vpl.visible and vpl.is_playing():
-				var vpos = float(vpl.stream_position)
-				world["ending_video_playing"] = true
-				world["ending_video_time"] = stepify(vpos, 0.5)
-				var use_sc = (Global != null and bool(Global.get("is_simplified")))
-				var cue_idx = -1
-				var cue_text = ""
-				for ci in range(ENDING_VIDEO_CUES.size()):
-					var c = ENDING_VIDEO_CUES[ci]
-					if vpos >= float(c["t"]) and vpos <= float(c["end"]):
-						cue_idx = ci
-						cue_text = str(c["sc"]) if use_sc else str(c["tc"])
-						break
-				world["ending_video_cue_index"] = cue_idx
-				if cue_text != "":
-					world["ending_video_caption"] = cue_text
-					world["dialogue_text"] = cue_text
+		# Falling background, eye opening, dark vignette, ground type & save hint
 		if gmap.has_node("falling") and gmap.get_node("falling").visible:
 			world["falling_animation"] = true
 		if gmap.has_node("slime_cave_eye") and gmap.get_node("slime_cave_eye").visible:
@@ -1349,8 +1416,8 @@ func _handle_action(id, msg):
 		return
 	if msg.has("frame_id") and typeof(msg.get("frame_id")) in [TYPE_INT, TYPE_REAL]:
 		var req_fid = int(msg.get("frame_id"))
-		if req_fid < _last_critical_frame_id:
-			_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Mode/map changed at frame_id=%d (got %d)" % [_last_critical_frame_id, req_fid]})
+		if req_fid < _last_critical_frame_id or (_frame_id > 0 and req_fid > _frame_id):
+			_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Invalid/stale frame_id=%d (current=%d, critical=%d)" % [req_fid, _frame_id, _last_critical_frame_id]})
 			return
 	var action = str(msg.get("action", ""))
 	var params = msg.get("params", {})

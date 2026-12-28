@@ -20,6 +20,7 @@ import collections
 import json
 import os
 import queue
+import secrets
 import threading
 import time
 from http import HTTPStatus
@@ -359,7 +360,7 @@ HTML_PAGE = r"""<!doctype html>
   <label class="opacity-ctrl" id="opacityCtrl">叠层透明度 <input type="range" id="aiOpacity" min="25" max="90" value="58" oninput="updateAiOpacity(this.value)"></label>
   <button class="btn" id="btnReplayToggle" onclick="toggleReplayMode()">回放时间轴</button>
   <button class="btn" onclick="document.getElementById('replayFileInput').click()">导入回放</button>
-  <input type="file" id="replayFileInput" accept=".json" style="display:none" onchange="importReplayFile(this)">
+  <input type="file" id="replayFileInput" accept=".json,.jsonl" style="display:none" onchange="importReplayFile(this)">
   <button class="btn" onclick="loadSample()">加载示例帧</button>
   <button class="btn" onclick="location.href='/export-replay'">导出回放 JSON</button>
 </header>
@@ -887,6 +888,15 @@ function renderFrame(f) {
       <div style="font-size:12px;color:var(--muted);letter-spacing:1px">${esc(ui.kind || mode)}</div>
       ${itemsHtml}
     </div>`;
+  } else if (w.ending_video_playing) {
+    stage.style.gridTemplateColumns = '1fr';
+    stage.style.gridTemplateRows = '1fr';
+    stage.style.aspectRatio = '32 / 18';
+    const cap = w.ending_video_caption || w.dialogue_text || '（画面播放中…）';
+    stage.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:100%;height:100%;padding:28px;text-align:center">
+      <div style="font-size:13px;color:var(--warn);font-family:var(--mono)">🎬 结局动画 (${esc(w.ending_video_time ?? 0)}s)</div>
+      <div style="font-size:20px;line-height:1.65;color:#f8fafc;white-space:pre-wrap;max-width:85%">${esc(cap)}</div>
+    </div>`;
   } else {
     stage.style.gridTemplateColumns = '1fr';
     stage.style.gridTemplateRows = '1fr';
@@ -1042,11 +1052,27 @@ function importReplayFile(input) {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const data = JSON.parse(String(reader.result || '{}'));
-      const frames = Array.isArray(data) ? data : (Array.isArray(data.frames) ? data.frames : []);
-      const thoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
+      const text = String(reader.result || '').trim();
+      let frames = [];
+      let thoughts = [];
+      if (file.name.toLowerCase().endsWith('.jsonl')) {
+        for (const line of text.split(/\r?\n/)) {
+          const s = line.trim();
+          if (!s) continue;
+          const rec = JSON.parse(s);
+          const ev = rec && rec.event ? rec.event : rec;
+          if (!ev || typeof ev !== 'object') continue;
+          if (ev.type === 'state' && ev.frame) frames.push(ev.frame);
+          else if (ev.type === 'thought' || ev.type === 'directive') thoughts.push(ev);
+          else if (ev.type === 'semantic_frame') frames.push(ev);
+        }
+      } else {
+        const data = JSON.parse(text || '{}');
+        frames = Array.isArray(data) ? data : (Array.isArray(data.frames) ? data.frames : []);
+        thoughts = Array.isArray(data.thoughts) ? data.thoughts : [];
+      }
       if (!frames.length) {
-        addFeed('directive', '导入失败', 'JSON 文件中未找到 frames 数组');
+        addFeed('directive', '导入失败', '回放文件中未找到 frames 数据');
         return;
       }
       enterReplayMode(frames, thoughts, true);
@@ -1124,6 +1150,9 @@ es.onmessage = (ev) => {
   } else if (msg.type === 'directives_cleared') {
     persistCount = 0;
     document.getElementById('dirMeta').textContent = '持久指令 0 条';
+  } else if (msg.type === 'directives_meta' && typeof msg.persistent_count === 'number') {
+    persistCount = msg.persistent_count;
+    document.getElementById('dirMeta').textContent = `持久指令 ${persistCount} 条`;
   }
 };
 </script>
@@ -1142,9 +1171,18 @@ class Hub:
         self.thought_history: collections.deque[dict[str, Any]] = collections.deque(maxlen=80)
         self.latest_status: dict[str, Any] = {"type": "status", "connected": False, "text": "等待连接游戏服务…"}
         self.ai_paused = False
+        self.boot_id = secrets.token_hex(6)
+        self.record_path: Path | None = None
         self.directive_seq = 0
         self.one_shot_directives: list[dict[str, Any]] = []
         self.persistent_directives: list[dict[str, Any]] = []
+
+    def set_record_path(self, path: str | None) -> None:
+        p = Path(path).expanduser() if path else None
+        if p is not None:
+            p.parent.mkdir(parents=True, exist_ok=True)
+        with self.lock:
+            self.record_path = p
 
     def set_paused(self, paused: bool) -> bool:
         with self.lock:
@@ -1186,6 +1224,7 @@ class Hub:
             persistent = list(self.persistent_directives)
             latest_id = self.directive_seq
             return {
+                "boot_id": self.boot_id,
                 "one_shot": one_shot,
                 "persistent": persistent,
                 "latest_id": latest_id,
@@ -1206,6 +1245,13 @@ class Hub:
                 self.replay_thoughts.append(event)
             elif etype == "status":
                 self.latest_status.update(event)
+            rec_path = self.record_path
+            if rec_path is not None and etype in ("state", "thought", "directive"):
+                try:
+                    with rec_path.open("a", encoding="utf-8") as rf:
+                        rf.write(json.dumps({"ts": time.time(), "event": event}, ensure_ascii=False) + "\n")
+                except Exception:
+                    pass
             dead: list[queue.Queue[str | None]] = []
             for q in self.clients:
                 try:
@@ -1244,6 +1290,7 @@ class Hub:
                 q.put_nowait(json.dumps(self.history[-1], ensure_ascii=False))
             for item in self.thought_history:
                 q.put_nowait(json.dumps(item, ensure_ascii=False))
+            q.put_nowait(json.dumps({"type": "directives_meta", "persistent_count": len(self.persistent_directives)}, ensure_ascii=False))
             self.clients.append(q)
         return q
 
@@ -1441,7 +1488,12 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8782, help="HTTP bind port (default: 8782)")
     parser.add_argument("--sample", action="store_true", help="Preload samples/stage1_frame.json on startup")
+    parser.add_argument("--record-jsonl", default=os.environ.get("WG_SPECTATOR_RECORD_JSONL", ""), help="Optional JSONL path to stream-record all state/thought/directive events")
     args = parser.parse_args()
+
+    if args.record_jsonl:
+        HUB.set_record_path(args.record_jsonl)
+        print(f"Recording replay stream to {args.record_jsonl}", flush=True)
 
     if args.sample and SAMPLE_PATH.exists():
         try:
