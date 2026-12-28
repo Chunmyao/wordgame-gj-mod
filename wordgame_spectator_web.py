@@ -2258,6 +2258,12 @@ async def spectator_loop(uri: str) -> None:
 
 
 def main() -> None:
+    for _stream in (sys.stdout, sys.stderr):
+        if _stream is not None and hasattr(_stream, "reconfigure"):
+            try:
+                _stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     parser = argparse.ArgumentParser(description="GameJack Spectator & Human Directive Web UI for Word Game: Episode 0")
     parser.add_argument("--uri", default=DEFAULT_GJ_URI, help="GameJack WebSocket URI (default: ws://127.0.0.1:8769)")
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1)")
