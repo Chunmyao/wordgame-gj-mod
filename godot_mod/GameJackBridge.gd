@@ -562,6 +562,17 @@ func _build_world_state(mode_info):
 
 	var cur = get_tree().current_scene
 	if world.scene == "TitleScreen" and cur != null:
+		var use_sc_ui = (Global != null and bool(Global.get("is_simplified")))
+		if mode_info.mode == "title_leave":
+			var leave_idx = 0
+			if cur.has_node("Leave/指標"):
+				leave_idx = 0 if cur.get_node("Leave/指標").position.y < 570.0 else 1
+			world["ui"] = {
+				"kind": "title_leave",
+				"options": ["我还不太确定", "确定要离开"] if use_sc_ui else ["我還不太確定", "確定要離開"],
+				"selected_index": leave_idx
+			}
+			return world
 		var has_save = cur.has_save_file()
 		var opts = ["開始冒險", "繼續冒險", "調整設定", "願望清單"] if has_save else ["開始冒險", "調整設定", "願望清單"]
 		if Global.no_steam and opts.size() > 0 and opts[opts.size() - 1] == "願望清單":
@@ -578,12 +589,20 @@ func _build_world_state(mode_info):
 				"se_volume": int(Sound.se_volume_level) if Sound != null else 2,
 				"light_level": int(Global.settings.get("light_level", 2)) if Global != null and typeof(Global.get("settings")) == TYPE_DICTIONARY else 2,
 				"fullscreen": OS.window_fullscreen,
-				"simplified": bool(Global.get("is_simplified")) if Global != null else false
+				"simplified": use_sc_ui
 			}
 		world["ui"] = ui_t
 		return world
 
 	if EscMenu != null and EscMenu.is_open:
+		var use_sc_esc = (Global != null and bool(Global.get("is_simplified")))
+		if mode_info.mode == "esc_exit_dialog":
+			world["ui"] = {
+				"kind": "esc_exit_dialog",
+				"selected_index": int(EscMenu.now_exit_index),
+				"options": ["我还不太确定", "确定要离开"] if use_sc_esc else ["我還不太確定", "確定要離開"]
+			}
+			return world
 		var hint_nodes = []
 		if EscMenu.has_node("Container/提示"):
 			var ht = ""

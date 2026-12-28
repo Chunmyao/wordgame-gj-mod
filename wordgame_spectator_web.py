@@ -875,6 +875,17 @@ function renderFrame(f) {
       }
     }
     stage.innerHTML = parts.join('');
+  } else if (ui && Array.isArray(ui.options) && ui.options.length) {
+    stage.style.gridTemplateColumns = '1fr';
+    stage.style.gridTemplateRows = '1fr';
+    const sel = Number(ui.selected_index ?? -1);
+    const itemsHtml = ui.options.map((o, i) =>
+      `<div style="padding:10px 24px;border-radius:8px;font-size:20px;letter-spacing:2px;${i === sel ? 'background:rgba(122,162,247,.18);color:#fff;border:1px solid rgba(122,162,247,.55);font-weight:700;' : 'color:var(--muted);'}">${i === sel ? '▶ ' : '&nbsp;&nbsp;'}${esc(o)}</div>`
+    ).join('');
+    stage.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;height:100%">
+      <div style="font-size:12px;color:var(--muted);letter-spacing:1px">${esc(ui.kind || mode)}</div>
+      ${itemsHtml}
+    </div>`;
   } else {
     stage.style.gridTemplateColumns = '1fr';
     stage.style.gridTemplateRows = '1fr';
