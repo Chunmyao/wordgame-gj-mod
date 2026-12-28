@@ -1,0 +1,230 @@
+name: Dual-Platform Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build/publish (e.g. v0.1.0)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip websockets pyinstaller
+      - name: Build WordGame-AI-Windows.exe
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console `
+            --name "WordGame-AI-Windows" `
+            --add-data "godot_mod/GameJackBridge.gd;godot_mod" `
+            --add-data "samples/stage1_frame.json;samples" `
+            --hidden-import "builtin_ai_driver" `
+            --hidden-import "mod_manager" `
+            wordgame_spectator_web.py
+      - name: Smoke test Windows executable
+        shell: python
+        run: |
+          import json, subprocess, time, urllib.request
+          proc = subprocess.Popen(["dist/WordGame-AI-Windows.exe", "--no-browser", "--port", "8789"])
+          try:
+              for _ in range(30):
+                  try:
+                      with urllib.request.urlopen("http://127.0.0.1:8789/ai/status", timeout=1) as r:
+                          assert r.status == 200
+                          data = json.loads(r.read().decode("utf-8"))
+                          assert "deepseek" in data.get("presets", {})
+                          break
+                  except Exception:
+                      time.sleep(0.5)
+              else:
+                  raise RuntimeError("Windows executable did not respond in time")
+              with urllib.request.urlopen("http://127.0.0.1:8789/", timeout=3) as r:
+                  assert r.status == 200
+              with urllib.request.urlopen("http://127.0.0.1:8789/sample", timeout=3) as r:
+                  assert r.status == 200
+              print("Windows smoke test PASSED")
+          finally:
+              proc.terminate()
+              try:
+                  proc.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  proc.kill()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/WordGame-AI-Windows.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build dependencies
+        run: python -m pip install --upgrade pip websockets pyinstaller
+      - name: Build WordGame-AI (macOS)
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --console \
+            --name "WordGame-AI" \
+            --add-data "godot_mod/GameJackBridge.gd:godot_mod" \
+            --add-data "samples/stage1_frame.json:samples" \
+            --hidden-import "builtin_ai_driver" \
+            --hidden-import "mod_manager" \
+            wordgame_spectator_web.py
+      - name: Smoke test macOS executable
+        shell: python
+        run: |
+          import json, subprocess, time, urllib.request
+          proc = subprocess.Popen(["dist/WordGame-AI", "--no-browser", "--port", "8789"])
+          try:
+              for _ in range(30):
+                  try:
+                      with urllib.request.urlopen("http://127.0.0.1:8789/ai/status", timeout=1) as r:
+                          assert r.status == 200
+                          data = json.loads(r.read().decode("utf-8"))
+                          assert "deepseek" in data.get("presets", {})
+                          break
+                  except Exception:
+                      time.sleep(0.5)
+              else:
+                  raise RuntimeError("macOS executable did not respond in time")
+              with urllib.request.urlopen("http://127.0.0.1:8789/", timeout=3) as r:
+                  assert r.status == 200
+              with urllib.request.urlopen("http://127.0.0.1:8789/sample", timeout=3) as r:
+                  assert r.status == 200
+              print("macOS smoke test PASSED")
+          finally:
+              proc.terminate()
+              try:
+                  proc.wait(timeout=5)
+              except subprocess.TimeoutExpired:
+                  proc.kill()
+      - name: Package WordGame-AI-macOS.zip
+        run: |
+          python - <<'PY'
+          import os, stat, zipfile
+          note = (
+              "文字遊戲：第零章 — GameJack AI 桥接工具 (macOS)\n\n"
+              "1. 终端执行：chmod +x WordGame-AI && xattr -dr com.apple.quarantine WordGame-AI\n"
+              "2. 运行 ./WordGame-AI（或在系统设置→隐私与安全性里允许运行）。\n"
+              "3. 网页打开后点右上角「接入 AI」→「启动游戏」→ 填 API Key 或复制 MCP 配置。\n"
+              "4. 恢复原版：点「卸载 Mod」。\n"
+          )
+          with zipfile.ZipFile("WordGame-AI-macOS.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+              zi = zipfile.ZipInfo("WordGame-AI")
+              zi.external_attr = (stat.S_IFREG | 0o755) << 16
+              zi.compress_type = zipfile.ZIP_DEFLATED
+              with open("dist/WordGame-AI", "rb") as f:
+                  zf.writestr(zi, f.read())
+              zf.writestr("使用说明.txt", note.encode("utf-8"))
+          print("Packaged WordGame-AI-macOS.zip", os.path.getsize("WordGame-AI-macOS.zip"))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-zip
+          path: WordGame-AI-macOS.zip
+
+  build-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package cross-platform scripts zip
+        env:
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os, stat, zipfile
+          tag = os.environ.get("TAG_NAME") or "dev"
+          root = f"wordgame-gj-mod-{tag}"
+          out_name = f"{root}-scripts.zip"
+          files = [
+              "godot_mod/GameJackBridge.gd",
+              "wordgame_spectator_web.py",
+              "builtin_ai_driver.py",
+              "mod_manager.py",
+              "requirements.txt",
+              "start.bat",
+              "start.command",
+              "start_suite.ps1",
+              "start_spectator.bat",
+              "install_mod.bat",
+              "uninstall_mod.bat",
+              "tools/deploy.ps1",
+              "samples/stage1_frame.json",
+              "README.md",
+          ]
+          note = (
+              f"文字遊戲：第零章 — GameJack AI 桥接工具 ({tag})\n\n"
+              "Windows：双击 start.bat\n"
+              "macOS：双击 start.command（或终端执行 chmod +x start.command && ./start.command）\n\n"
+              "网页打开后点右上角「接入 AI」→「启动游戏」→ 填入 API Key 启动内置 AI，或复制 MCP 配置。\n"
+              "恢复原版：点网页「卸载 Mod」。\n"
+          )
+          with zipfile.ZipFile(out_name, "w", zipfile.ZIP_DEFLATED) as zf:
+              for rel in files:
+                  mode = 0o755 if rel.endswith(".command") else 0o644
+                  zi = zipfile.ZipInfo(f"{root}/{rel}")
+                  zi.external_attr = (stat.S_IFREG | mode) << 16
+                  zi.compress_type = zipfile.ZIP_DEFLATED
+                  with open(rel, "rb") as f:
+                      zf.writestr(zi, f.read())
+              zf.writestr(f"{root}/使用说明.txt", note.encode("utf-8"))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as gf:
+              gf.write(f"zip_name={out_name}\n")
+          print("Packaged", out_name, os.path.getsize(out_name))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scripts-zip
+          path: wordgame-gj-mod-*-scripts.zip
+
+  publish-release:
+    needs: [build-windows, build-macos, build-scripts]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag != ''
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ inputs.tag || github.ref_name }}
+        run: |
+          ls -lh release-assets
+          cat > release_notes.md <<'EOF'
+          ## 使用方式（Steam 版《文字遊戲：第零章》）
+
+          1. **下载运行**
+             - **Windows**：直接双击 **`WordGame-AI-Windows.exe`**（免 Python）
+             - **macOS**：解压 **`WordGame-AI-macOS.zip`**，终端执行 `chmod +x WordGame-AI && xattr -dr com.apple.quarantine WordGame-AI && ./WordGame-AI`
+             - **源码/脚本版**：解压 `*-scripts.zip`，Windows 双击 `start.bat`，macOS 双击 `start.command`
+          2. **启动并接入**：网页打开后点右上角 **`接入 AI`** → **`启动游戏`** → 选模型（DeepSeek / OpenAI / Gemini / Claude / OpenRouter / Ollama）填 API Key 点 **`启动内置 AI`**（或切换标签页复制 MCP 配置）。
+          3. **恢复原版**：在 **`接入 AI`** 弹窗点 **`卸载 Mod`**。
+
+          - *提示*：可执行文件未签名，首次运行若被系统拦截请手动放行。
+          - *隐私*：API Key 仅保存在当前进程内存，不写盘、不进回放。不包含游戏本体与反编译文件。
+          EOF
+          if gh release view "$TAG_NAME" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --repo "${{ github.repository }}" --clobber
+            gh release edit "$TAG_NAME" --repo "${{ github.repository }}" --notes-file release_notes.md
+          else
+            gh release create "$TAG_NAME" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --title "Word Game: Episode 0 — GameJack Bridge $TAG_NAME" \
+              --notes-file release_notes.md
+          fi

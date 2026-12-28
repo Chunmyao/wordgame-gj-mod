@@ -25,29 +25,29 @@
 | `tools/unpack_and_decompile.py` | 纯 Python 解包 `.pck` 并将全部 35 个 `.gdc` 字节码还原至本地 `dump/`（不提交至 Git） |
 | `samples/stage1_frame.json` | 实机采集的第一关 `map0001`（0-1）语义帧样本 |
 
-## 快速开始（双轨发行）
+## 快速开始（双端双轨发行）
 
-### 方式一：绿色单文件版 `WordGame-AI.exe`（最省心，零 Python 环境）
-1. 下载发行包中的 `WordGame-AI.exe`，直接双击运行（首次运行若 Windows Defender 提示未知发布者，点「更多信息」→「仍要运行」）。
-2. 程序会自动探测 Steam《文字遊戲：第零章》目录、自动挂载无侵入 Mod，并弹出浏览器控制台 `http://127.0.0.1:8782`。
-3. 点击右上角 **`接入 AI`** → **`启动游戏`**，在 **`API Key 直玩`** 页选 **DeepSeek**（或其他模型）填入 API Key，点 **`启动内置 AI`** 即可开玩！
-4. 如需恢复原版启动，在 **`接入 AI`** 弹窗里点 **`卸载 Mod`** 即可。
+### 方式一：免安装单文件版（零 Python 环境）
+- **Windows**：下载 Release 中的 `WordGame-AI-Windows.exe` 直接双击（首次若被 Defender 拦截，点「更多信息」→「仍要运行」）。
+- **macOS**：下载 Release 中的 `WordGame-AI-macOS.zip` 解压，终端执行 `chmod +x WordGame-AI && xattr -dr com.apple.quarantine WordGame-AI && ./WordGame-AI`。
+- 网页打开后点右上角 **`接入 AI`** → **`启动游戏`** → 填 API Key（DeepSeek / OpenAI / Gemini / Claude / OpenRouter / Ollama）点 **`启动内置 AI`** 开玩；不用时点 **`卸载 Mod`** 恢复原版。
 
-### 方式二：绿色脚本版 / 源码运行（~50KB，透明无误报）
-前置要求：Windows Steam 版《文字遊戲：第零章》、Python 3.10+。
-1. 解压源码包，直接双击 **`start.bat`**（首次会自动创建 `.venv`、安装 `websockets>=12.0`、自动挂载 Mod 并打开浏览器）。
-2. 若需单独安装/卸载 Mod，双击 **`install_mod.bat`** 或 **`uninstall_mod.bat`**。
-3. 开发者如需同时开启 **MCP HTTP 网关（8783）** 以接入 Cursor / Codex / Claude Desktop / 远程连接器：
+### 方式二：脚本版 / 源码运行
+- **Windows**：双击 **`start.bat`**（自动建 `.venv` 装 `websockets`、自动挂载 Mod 并打开网页）。
+- **macOS**：双击 **`start.command`**（或终端 `chmod +x start.command && ./start.command`）。
+- 开发者如需同时开启 **MCP HTTP 网关（8783）**：
 ```powershell
 .\start_suite.ps1
 # 可选录制 JSONL 回放：.\start_suite.ps1 -RecordJsonl ".\replays\session.jsonl"
 ```
 
-### 自己打包单文件 `.exe`
+### 自动双端打包
+推送 `v*` 标签即可触发 GitHub Actions（`.github/workflows/release.yml`），自动构建并发布 `WordGame-AI-Windows.exe`、`WordGame-AI-macOS.zip` 与 `*-scripts.zip`。
+
+本地手动打包 Windows `.exe`：
 ```powershell
 ..\gamejack-protocol\.venv\Scripts\pip.exe install pyinstaller
 .\tools\build_exe.ps1
-# 产物：dist\WordGame-AI.exe
 ```
 
 ### 验证与卸载
