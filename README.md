@@ -1,5 +1,7 @@
 # 《文字游戏》GameJack 桥接插件（Godot 3.3.2）
 
+[[https://img.shields.io/badge/Steam-Word%20Game%3A%20Episode%200%20(Free]-1b2838?logo=steam&logoColor=white)](https://store.steampowered.com/app/1507970/)
+
 这是一个面向 Team9《文字游戏》（当前以免费前传《文字游戏：第零章》为首发验证目标）的 **GameJack v0.3** 语义原生桥接适配器。
 
 ## 目标与定位
@@ -26,6 +28,8 @@
 | `samples/stage1_frame.json` | 实机采集的第一关 `map0001`（0-1）语义帧样本 |
 
 ## 快速开始（双端双轨发行）
+
+> **前置条件**：请先在 Steam 免费获取并安装 [《文字遊戲：第零章》](https://store.steampowered.com/app/1507970/)（AppID: `1507970`）。
 
 ### 方式一：免安装单文件版（零 Python 环境）
 - **Windows**：下载 Release 中的 `WordGame-AI-Windows.exe` 直接双击（首次若被 Defender 拦截，点「更多信息」→「仍要运行」）。
