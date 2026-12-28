@@ -878,6 +878,7 @@ function renderFrame(f) {
   } else if (ui && Array.isArray(ui.options) && ui.options.length) {
     stage.style.gridTemplateColumns = '1fr';
     stage.style.gridTemplateRows = '1fr';
+    stage.style.aspectRatio = '32 / 18';
     const sel = Number(ui.selected_index ?? -1);
     const itemsHtml = ui.options.map((o, i) =>
       `<div style="padding:10px 24px;border-radius:8px;font-size:20px;letter-spacing:2px;${i === sel ? 'background:rgba(122,162,247,.18);color:#fff;border:1px solid rgba(122,162,247,.55);font-weight:700;' : 'color:var(--muted);'}">${i === sel ? '▶ ' : '&nbsp;&nbsp;'}${esc(o)}</div>`
@@ -889,6 +890,7 @@ function renderFrame(f) {
   } else {
     stage.style.gridTemplateColumns = '1fr';
     stage.style.gridTemplateRows = '1fr';
+    stage.style.aspectRatio = '32 / 18';
     stage.innerHTML = `<div style="display:grid;place-items:center;color:var(--muted);font-size:13px">当前场景 (${esc(w.scene || mode)}) 无汉字地图网格</div>`;
   }
 
@@ -1079,8 +1081,13 @@ es.onmessage = (ev) => {
     liveLatestFrame = msg.frame;
     if (replayMode && !replayImported) {
       replayFrames.push(msg.frame);
-      if (replayFrames.length > 2000) replayFrames.shift();
-      document.getElementById('replaySlider').max = String(Math.max(0, replayFrames.length - 1));
+      if (replayFrames.length > 2000) {
+        replayFrames.shift();
+        if (replayIdx > 0) replayIdx--;
+      }
+      const slider = document.getElementById('replaySlider');
+      slider.max = String(Math.max(0, replayFrames.length - 1));
+      slider.value = String(replayIdx);
     } else if (!replayMode) {
       renderFrame(msg.frame);
     }
@@ -1114,6 +1121,9 @@ es.onmessage = (ev) => {
       document.getElementById('dirMeta').textContent = `持久指令 ${persistCount} 条`;
     }
     addFeed('directive', `人类指令 #${d.id}${d.persistent ? '（持久）' : '（单次）'}`, d.text);
+  } else if (msg.type === 'directives_cleared') {
+    persistCount = 0;
+    document.getElementById('dirMeta').textContent = '持久指令 0 条';
   }
 };
 </script>
@@ -1158,6 +1168,8 @@ class Hub:
                     self.persistent_directives = self.persistent_directives[-10:]
             else:
                 self.one_shot_directives.append(entry)
+                if len(self.one_shot_directives) > 200:
+                    self.one_shot_directives = self.one_shot_directives[-200:]
             entry_out = dict(entry, persistent_count=len(self.persistent_directives))
         self.emit({"type": "directive", "data": entry_out})
         return entry_out
@@ -1166,6 +1178,7 @@ class Hub:
         with self.lock:
             self.one_shot_directives.clear()
             self.persistent_directives.clear()
+        self.emit({"type": "directives_cleared"})
 
     def pop_directives_since(self, after_id: int) -> dict[str, Any]:
         with self.lock:

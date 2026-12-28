@@ -648,13 +648,18 @@ func _build_world_state(mode_info):
 			ctrl_hints.append("拆字(split)")
 		if Global.player_status.get("has_ctrl_z_power", false):
 			ctrl_hints.append("重置/回溯(undo)")
+		var hint_opt = "想找個提示"
+		if EscMenu.has_node("Container/想找個提示/WordSprite"):
+			var hws_txt = str(EscMenu.get_node("Container/想找個提示/WordSprite").get("text"))
+			if hws_txt != "":
+				hint_opt = hws_txt
 		world["ui"] = {
 			"kind": mode_info.mode,
 			"murmur": str(EscMenu.murmur_text),
 			"revealed_hints": hint_nodes,
 			"controls_hint": ctrl_hints,
 			"selected_index": int(EscMenu.now_select_index),
-			"options": ["想找個提示", "繼續冒險", "離開遊戲"]
+			"options": [hint_opt, "繼續冒險", "離開遊戲"]
 		}
 		return world
 
@@ -1120,9 +1125,10 @@ func _build_self_public(world = null):
 func _collect_diff_events(world, pub):
 	var evs = []
 	var cur_map = world.get("map_name", "")
-	if _prev_map_name != null and cur_map != "" and cur_map != _prev_map_name:
-		evs.append({"kind": "map_changed", "urgency": "interrupt", "trust": "system", "text": "切换地图: %s -> %s" % [_prev_map_name, cur_map], "data": {"from": _prev_map_name, "to": cur_map}})
-	_prev_map_name = cur_map
+	if cur_map != "":
+		if _prev_map_name != null and _prev_map_name != "" and cur_map != _prev_map_name:
+			evs.append({"kind": "map_changed", "urgency": "interrupt", "trust": "system", "text": "切换地图: %s -> %s" % [_prev_map_name, cur_map], "data": {"from": _prev_map_name, "to": cur_map}})
+		_prev_map_name = cur_map
 
 	var cur_mode = world.get("mode", "")
 	if _prev_mode != null and cur_mode != _prev_mode and cur_mode != "transition" and _prev_mode != "transition":
@@ -1274,7 +1280,7 @@ func _maybe_push_state(force):
 	_frame_id += 1
 	for dev in diff_evs:
 		var dk = str(dev.get("kind", ""))
-		if str(dev.get("urgency", "")) == "interrupt" or dk == "mode_changed" or dk == "map_changed" or dk == "power_unlocked":
+		if str(dev.get("urgency", "")) == "interrupt" or dk == "mode_changed" or dk == "map_changed" or dk == "power_changed":
 			_last_critical_frame_id = _frame_id
 			break
 	var actions = _build_available_actions(mode_info)
@@ -1302,7 +1308,6 @@ func _push_frame_to_peer(id, _force):
 	var pub = _build_self_public(world)
 	if _frame_id == 0:
 		_frame_id = 1
-	_last_state_sig = to_json({"w": world, "p": pub})
 	var actions = _build_available_actions(mode_info)
 	_send_json(id, {
 		"type": "semantic_frame",
@@ -1348,6 +1353,8 @@ func _handle_action(id, msg):
 	if not is_allowed and action != "wait":
 		var rej = {"type": "action_ack", "action_id": action_id, "ok": false, "error": "illegal_action", "detail": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode], "transitioning": bool(mode_info.stale)}
 		if action_id != "":
+			if _seen_action_ids.size() > 512:
+				_seen_action_ids.clear()
 			_seen_action_ids[action_id] = rej.duplicate()
 		_send_json(id, rej)
 		return
