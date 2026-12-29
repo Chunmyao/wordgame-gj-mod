@@ -1531,11 +1531,13 @@ func _handle_action(id, msg):
 		dup_ack["duplicate"] = true
 		_send_json(id, dup_ack)
 		return
-	if msg.has("frame_id") and typeof(msg.get("frame_id")) in [TYPE_INT, TYPE_REAL]:
-		var req_fid = int(msg.get("frame_id"))
-		if req_fid < _last_critical_frame_id or (_frame_id > 0 and req_fid > _frame_id):
-			_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Invalid/stale frame_id=%d (current=%d, critical=%d)" % [req_fid, _frame_id, _last_critical_frame_id]})
-			return
+	if not msg.has("frame_id") or not (typeof(msg.get("frame_id")) in [TYPE_INT, TYPE_REAL]):
+		_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "invalid_params", "detail": "frame_id is required and must be an integer."})
+		return
+	var req_fid = int(msg.get("frame_id"))
+	if _frame_id > 0 and req_fid != _frame_id:
+		_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "stale_frame", "detail": "Stale/mismatched frame_id=%d (current=%d)" % [req_fid, _frame_id]})
+		return
 	var action = str(msg.get("action", ""))
 	var params = msg.get("params", {})
 	if typeof(params) != TYPE_DICTIONARY:
@@ -1548,7 +1550,7 @@ func _handle_action(id, msg):
 		if str(a.get("action", "")) == action:
 			is_allowed = true
 			break
-	if not is_allowed and action != "wait":
+	if not is_allowed:
 		var rej = {"type": "action_ack", "action_id": action_id, "ok": false, "error": "illegal_action", "detail": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode], "transitioning": bool(mode_info.stale)}
 		if action_id != "":
 			if _seen_action_ids.size() > 512:
