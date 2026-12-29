@@ -18,3 +18,5 @@ build/
 .venv/
 replays/
 AGENTS.md
+start_muse_suite.bat
+start_muse_suite.ps1
