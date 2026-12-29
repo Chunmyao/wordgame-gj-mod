@@ -5,10 +5,16 @@ const PROTOCOL_VERSION = "0.3"
 const LISTEN_PORT = 8769
 const DEFAULT_LOG_PATH = "user://gj_bridge.log"
 const MAX_LOG_BYTES = 2097152
+const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const MAX_WS_HEADER_BYTES = 16384
+const MAX_WS_MESSAGE_BYTES = 1048576
+const WS_HANDSHAKE_TIMEOUT_MS = 5000
 
 var _log_path = DEFAULT_LOG_PATH
 
-var _server = null
+var _tcp_server = null
+var _ws_conns = {} # conn_id -> {id, stream, state, buf, frag_opcode, frag_buf, created_ms}
+var _next_conn_id = 1
 var _peers = {} # peer_id -> {role, seat_id, seat_token, spectator_view, joined}
 var _seat_token = ""
 var _seat_peer_id = -1
@@ -29,6 +35,9 @@ var _push_interval_ms = 33
 var _stale_push_interval_ms = 66
 var _last_pushed_mode = ""
 var _last_pushed_stale = false
+var _last_pushed_grid_sig = ""
+var _last_pushed_map = ""
+var _pending_ack = null
 var _prev_pos = null
 var _prev_dir = null
 var _prev_map_name = null
@@ -152,17 +161,12 @@ func _ready():
 	_rotate_log_if_needed()
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")
-	_server = WebSocketServer.new()
-	_server.bind_ip = "127.0.0.1"
-	_server.connect("client_connected", self, "_on_client_connected")
-	_server.connect("client_disconnected", self, "_on_client_disconnected")
-	_server.connect("client_close_request", self, "_on_client_close_request")
-	_server.connect("data_received", self, "_on_data_received")
-	var err = _server.listen(LISTEN_PORT)
+	_tcp_server = TCP_Server.new()
+	var err = _tcp_server.listen(LISTEN_PORT, "127.0.0.1")
 	if err != OK:
-		_log("ERROR: WebSocketServer.listen(%d) failed with err=%d" % [LISTEN_PORT, err])
+		_log("ERROR: TCP_Server.listen(%d, 127.0.0.1) failed with err=%d" % [LISTEN_PORT, err])
 		return
-	_log("WebSocketServer listening on ws://127.0.0.1:%d" % LISTEN_PORT)
+	_log("RFC 6455 WebSocket server listening on ws://127.0.0.1:%d (Origin guard enabled)" % LISTEN_PORT)
 	get_tree().connect("idle_frame", self, "_on_idle_frame")
 	set_process(true)
 	set_physics_process(true)
@@ -231,8 +235,7 @@ func _physics_process(_delta):
 			_saw_backspace_fail = false
 
 func _process(_delta):
-	if _server != null and _server.is_listening():
-		_server.poll()
+	_poll_ws_server()
 
 	if _settle_active:
 		return
@@ -342,6 +345,290 @@ func _poll_sound_effects():
 			if str(c.name).find("PositionSE") >= 0:
 				_record_se_node(c)
 
+func _ws_has_peer(id):
+	return _ws_conns.has(id) and _ws_conns[id].state == "open"
+
+func _is_allowed_origin(origin):
+	var o = str(origin).strip_edges()
+	if o == "":
+		return true
+	var lo = o.to_lower()
+	if not lo.begins_with("http://"):
+		return false
+	var rest = lo.substr(7)
+	if rest.find("/") >= 0 or rest.find("?") >= 0 or rest.find("#") >= 0 or rest.find("@") >= 0:
+		return false
+	var host = rest
+	var port_str = ""
+	if rest.begins_with("["):
+		var close_idx = rest.find("]")
+		if close_idx < 0:
+			return false
+		host = rest.substr(0, close_idx + 1)
+		var after = rest.substr(close_idx + 1)
+		if after != "":
+			if not after.begins_with(":"):
+				return false
+			port_str = after.substr(1)
+	else:
+		var colon_idx = rest.find(":")
+		if colon_idx >= 0:
+			if rest.find(":", colon_idx + 1) >= 0:
+				return false
+			host = rest.substr(0, colon_idx)
+			port_str = rest.substr(colon_idx + 1)
+	if not (host in ["127.0.0.1", "localhost", "[::1]"]):
+		return false
+	if port_str != "":
+		for i in range(port_str.length()):
+			var code = port_str.ord_at(i)
+			if code < 48 or code > 57:
+				return false
+		var p = int(port_str)
+		if p < 1 or p > 65535:
+			return false
+	return true
+
+func _ws_send_frame(id, opcode, payload_bytes):
+	if not _ws_conns.has(id):
+		return false
+	var conn = _ws_conns[id]
+	if conn.state != "open":
+		return false
+	var plen = payload_bytes.size()
+	var frame = PoolByteArray()
+	frame.append(0x80 | (opcode & 0x0F))
+	if plen <= 125:
+		frame.append(plen)
+	elif plen <= 65535:
+		frame.append(126)
+		frame.append((plen >> 8) & 0xFF)
+		frame.append(plen & 0xFF)
+	else:
+		frame.append(127)
+		frame.append(0)
+		frame.append(0)
+		frame.append(0)
+		frame.append(0)
+		frame.append((plen >> 24) & 0xFF)
+		frame.append((plen >> 16) & 0xFF)
+		frame.append((plen >> 8) & 0xFF)
+		frame.append(plen & 0xFF)
+	if plen > 0:
+		frame.append_array(payload_bytes)
+	var err = conn.stream.put_data(frame)
+	if err != OK:
+		_ws_drop_conn(id, true)
+		return false
+	return true
+
+func _ws_drop_conn(id, notify_disconnect = true):
+	if not _ws_conns.has(id):
+		return
+	var conn = _ws_conns[id]
+	var was_open = (conn.state == "open")
+	_ws_conns.erase(id)
+	if conn.stream != null:
+		conn.stream.disconnect_from_host()
+	if was_open and notify_disconnect:
+		_on_client_disconnected(id, false)
+
+func _ws_disconnect_peer(id, code = 1000, reason = "closed", notify_disconnect = true):
+	if not _ws_conns.has(id):
+		return
+	var conn = _ws_conns[id]
+	if conn.state == "open":
+		var payload = PoolByteArray()
+		payload.append((code >> 8) & 0xFF)
+		payload.append(code & 0xFF)
+		var rbytes = str(reason).to_utf8()
+		if rbytes.size() > 0:
+			payload.append_array(rbytes)
+		_ws_send_frame(id, 0x8, payload)
+	_ws_drop_conn(id, notify_disconnect)
+
+func _ws_process_handshake(id, conn):
+	var raw_str = conn.buf.get_string_from_utf8()
+	var hdr_end = raw_str.find("\r\n\r\n")
+	if hdr_end < 0:
+		if conn.buf.size() > MAX_WS_HEADER_BYTES:
+			var bad_resp = "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+			conn.stream.put_data(bad_resp.to_utf8())
+			_ws_drop_conn(id, false)
+		return false
+	var hdr_text = raw_str.substr(0, hdr_end)
+	var consumed = raw_str.substr(0, hdr_end + 4).to_utf8().size()
+	if consumed >= conn.buf.size():
+		conn.buf = PoolByteArray()
+	else:
+		conn.buf = conn.buf.subarray(consumed, conn.buf.size() - 1)
+
+	var lines = hdr_text.split("\r\n")
+	var headers = {}
+	for i in range(1, lines.size()):
+		var ln = lines[i]
+		var sep = ln.find(":")
+		if sep < 0:
+			continue
+		var k = ln.substr(0, sep).strip_edges().to_lower()
+		var v = ln.substr(sep + 1).strip_edges()
+		headers[k] = v
+
+	var upgrade = str(headers.get("upgrade", "")).to_lower()
+	var ws_key = str(headers.get("sec-websocket-key", "")).strip_edges()
+	if upgrade.find("websocket") < 0 or ws_key == "":
+		var bad = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 11\r\nConnection: close\r\n\r\nBad Request"
+		conn.stream.put_data(bad.to_utf8())
+		_ws_drop_conn(id, false)
+		return false
+
+	var origin = str(headers.get("origin", ""))
+	if not _is_allowed_origin(origin):
+		_log("Rejected WebSocket upgrade from forbidden Origin: %s" % origin)
+		var forb = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: 16\r\nConnection: close\r\n\r\nForbidden Origin"
+		conn.stream.put_data(forb.to_utf8())
+		_ws_drop_conn(id, false)
+		return false
+
+	var ctx = HashingContext.new()
+	ctx.start(HashingContext.HASH_SHA1)
+	ctx.update((ws_key + WS_GUID).to_utf8())
+	var accept = Marshalls.raw_to_base64(ctx.finish())
+	var resp = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n" % accept
+	var err = conn.stream.put_data(resp.to_utf8())
+	if err != OK:
+		_ws_drop_conn(id, false)
+		return false
+	conn.state = "open"
+	_on_client_connected(id, "")
+	return true
+
+func _ws_process_frames(id, conn):
+	while _ws_conns.has(id) and conn.state == "open":
+		var bsize = conn.buf.size()
+		if bsize < 2:
+			return
+		var b0 = conn.buf[0]
+		var b1 = conn.buf[1]
+		var fin = (b0 & 0x80) != 0
+		var opcode = b0 & 0x0F
+		var masked = (b1 & 0x80) != 0
+		var plen = b1 & 0x7F
+		var pos = 2
+		if plen == 126:
+			if bsize < 4:
+				return
+			plen = (conn.buf[2] << 8) | conn.buf[3]
+			pos = 4
+		elif plen == 127:
+			if bsize < 10:
+				return
+			if conn.buf[2] != 0 or conn.buf[3] != 0 or conn.buf[4] != 0 or conn.buf[5] != 0:
+				_ws_disconnect_peer(id, 1009, "message_too_big", true)
+				return
+			plen = (conn.buf[6] << 24) | (conn.buf[7] << 16) | (conn.buf[8] << 8) | conn.buf[9]
+			pos = 10
+		if plen < 0 or plen > MAX_WS_MESSAGE_BYTES:
+			_ws_disconnect_peer(id, 1009, "message_too_big", true)
+			return
+		var mask_len = 4 if masked else 0
+		if bsize < pos + mask_len + plen:
+			return
+		var mask_bytes = PoolByteArray()
+		if masked:
+			mask_bytes = conn.buf.subarray(pos, pos + 3)
+			pos += 4
+		var payload = PoolByteArray()
+		if plen > 0:
+			payload = conn.buf.subarray(pos, pos + plen - 1)
+			if masked:
+				for i in range(plen):
+					payload[i] = payload[i] ^ mask_bytes[i & 3]
+		var next_pos = pos + plen
+		if next_pos >= bsize:
+			conn.buf = PoolByteArray()
+		else:
+			conn.buf = conn.buf.subarray(next_pos, bsize - 1)
+
+		if opcode == 0x8:
+			_ws_disconnect_peer(id, 1000, "bye", true)
+			return
+		elif opcode == 0x9:
+			_ws_send_frame(id, 0xA, payload)
+		elif opcode == 0xA:
+			pass
+		elif opcode == 0x1 or opcode == 0x2 or opcode == 0x0:
+			if opcode != 0x0:
+				conn.frag_opcode = opcode
+				conn.frag_buf = PoolByteArray()
+			if conn.frag_buf.size() + payload.size() > MAX_WS_MESSAGE_BYTES:
+				_ws_disconnect_peer(id, 1009, "message_too_big", true)
+				return
+			if payload.size() > 0:
+				var fbuf = conn["frag_buf"]
+				fbuf.append_array(payload)
+				conn["frag_buf"] = fbuf
+			if fin:
+				var msg_bytes = conn["frag_buf"]
+				conn["frag_buf"] = PoolByteArray()
+				var msg_op = conn["frag_opcode"]
+				conn["frag_opcode"] = 0
+				if msg_op == 0x1:
+					_handle_text_message(id, msg_bytes.get_string_from_utf8())
+		else:
+			_ws_disconnect_peer(id, 1002, "unsupported_opcode", true)
+			return
+
+func _poll_ws_server():
+	if _tcp_server == null or not _tcp_server.is_listening():
+		return
+	while _tcp_server.is_connection_available():
+		var stream = _tcp_server.take_connection()
+		if stream == null:
+			break
+		stream.set_no_delay(true)
+		var cid = _next_conn_id
+		_next_conn_id += 1
+		_ws_conns[cid] = {
+			"id": cid,
+			"stream": stream,
+			"state": "handshake",
+			"buf": PoolByteArray(),
+			"frag_opcode": 0,
+			"frag_buf": PoolByteArray(),
+			"created_ms": OS.get_ticks_msec()
+		}
+
+	var now_ms = OS.get_ticks_msec()
+	var ids = _ws_conns.keys()
+	for cid in ids:
+		if not _ws_conns.has(cid):
+			continue
+		var conn = _ws_conns[cid]
+		var st = conn.stream.get_status()
+		if st == StreamPeerTCP.STATUS_NONE or st == StreamPeerTCP.STATUS_ERROR:
+			_ws_drop_conn(cid, true)
+			continue
+		if conn.state == "handshake" and (now_ms - conn.created_ms) > WS_HANDSHAKE_TIMEOUT_MS:
+			_ws_drop_conn(cid, false)
+			continue
+		var avail = conn.stream.get_available_bytes()
+		if avail > 0:
+			var res = conn.stream.get_partial_data(avail)
+			if res[0] != OK:
+				_ws_drop_conn(cid, true)
+				continue
+			var chunk = res[1]
+			if typeof(chunk) == TYPE_RAW_ARRAY and chunk.size() > 0:
+				var buf = conn["buf"]
+				buf.append_array(chunk)
+				conn["buf"] = buf
+		if conn["state"] == "handshake" and conn["buf"].size() > 0:
+			if not _ws_process_handshake(cid, conn):
+				continue
+		if _ws_conns.has(cid) and conn["state"] == "open" and conn["buf"].size() > 0:
+			_ws_process_frames(cid, conn)
+
 func _on_client_connected(id, _protocol):
 	_log("client_connected id=%d" % id)
 	_peers[id] = {
@@ -354,25 +641,20 @@ func _on_client_connected(id, _protocol):
 
 func _on_client_disconnected(id, _was_clean):
 	_log("client_disconnected id=%d" % id)
+	if _pending_ack != null and int(_pending_ack.peer_id) == id:
+		_pending_ack = null
 	if id == _seat_peer_id:
 		_seat_peer_id = -1
 		_pending_pull_check = 0
 		_set_pull_lock(false)
 	_peers.erase(id)
 
-func _on_client_close_request(id, _code, _reason):
-	_log("client_close_request id=%d" % id)
-
 func _send_json(id, payload):
-	if _server == null or not _server.has_peer(id):
+	if not _ws_has_peer(id):
 		return
-	var peer = _server.get_peer(id)
-	peer.set_write_mode(WebSocketPeer.WRITE_MODE_TEXT)
-	peer.put_packet(to_json(payload).to_utf8())
+	_ws_send_frame(id, 0x1, to_json(payload).to_utf8())
 
-func _on_data_received(id):
-	var pkt = _server.get_peer(id).get_packet()
-	var text = pkt.get_string_from_utf8()
+func _handle_text_message(id, text):
 	var parsed = JSON.parse(text)
 	if parsed.error != OK or typeof(parsed.result) != TYPE_DICTIONARY:
 		_send_json(id, {"type": "error", "error": "invalid_json", "detail": "Payload must be valid JSON object."})
@@ -410,7 +692,7 @@ func _handle_join(id, msg):
 		_send_json(id, {"type": "error", "error": "version_mismatch", "detail": "Expected 0.x"})
 		return
 	var req_token = str(msg.get("seat_token", ""))
-	var seat_active = (_seat_peer_id != -1 and _seat_peer_id != id and _server.has_peer(_seat_peer_id))
+	var seat_active = (_seat_peer_id != -1 and _seat_peer_id != id and _ws_has_peer(_seat_peer_id))
 	if req_token != "" and req_token != _seat_token:
 		_send_json(id, {"type": "error", "error": "invalid_seat_token", "detail": "seat_token does not match active seat."})
 		return
@@ -419,7 +701,7 @@ func _handle_join(id, msg):
 		if req_token == "" or req_token != _seat_token:
 			_send_json(id, {"type": "error", "error": "seat_occupied", "detail": "Seat is currently occupied; provide valid seat_token to reconnect."})
 			return
-		_server.disconnect_peer(_seat_peer_id, 1000, "taken_over")
+		_ws_disconnect_peer(_seat_peer_id, 1000, "taken_over", false)
 		_peers.erase(_seat_peer_id)
 	elif req_token == "":
 		# Rotate token on fresh unauthenticated join after previous disconnect
@@ -461,9 +743,12 @@ func _handle_spectate(id, msg):
 	})
 	_push_frame_to_peer(id, true)
 
-func _handle_get_state(id, _msg):
+func _handle_get_state(id, msg):
 	if not _peers.has(id) or not _peers[id].joined:
 		_send_json(id, {"type": "error", "error": "not_joined", "detail": "Join or spectate first."})
+		return
+	if _peers[id].role == "player" and msg.has("seat_token") and str(msg.get("seat_token", "")) != _seat_token:
+		_send_json(id, {"type": "error", "error": "seat_invalid", "detail": "Invalid seat_token."})
 		return
 	_push_frame_to_peer(id, true)
 
@@ -1466,18 +1751,62 @@ func _collect_diff_events(world, pub):
 		_prev_dir = pub.facing
 	return evs
 
+func _compute_action_feedback(pending, mode_info, world, pub, diff_evs):
+	var action = str(pending.action)
+	var cur_mode = str(mode_info.mode)
+	for ev in diff_evs:
+		var kind = str(ev.get("kind", ""))
+		if kind == "backspace_failed":
+			return {"outcome": "blocked", "reason": "backspace_failed", "summary": "挥剑删字失败：面前文字不可删除"}
+		if kind == "backspace_empty":
+			return {"outcome": "no_effect", "reason": "backspace_empty", "summary": "面前 1 格为空位「＿」，挥剑删字无目标"}
+		if kind == "pull_failed":
+			return {"outcome": "blocked", "reason": "pull_failed", "summary": "拉字失败：面前没有可拉动的文字"}
+		if kind == "accept_empty":
+			return {"outcome": "no_effect", "reason": "accept_empty", "summary": "面前 1 格为空位「＿」，交互无反应"}
+		if kind == "move_blocked":
+			return {"outcome": "blocked", "reason": "move_blocked", "summary": str(ev.get("text", "移动受阻"))}
+	if action == "pull_lock" and cur_mode == "map_explore" and not bool(pub.get("pulling", false)):
+		return {"outcome": "blocked", "reason": "pull_failed", "summary": "拉字失败：面前没有可拉动的文字"}
+	if (str(pending.before_mode) == "map_explore" and (cur_mode in ["cutscene", "dialogue_typing", "dialogue_wait"])) or bool(world.get("ending_video_playing", false)):
+		return {"outcome": "triggered_cutscene", "reason": cur_mode, "summary": "动作触发剧情/对白演出"}
+	if action == "move" and cur_mode == "map_explore" and pending.before_pos != null and pub.has("position"):
+		var bp = pending.before_pos
+		var cp = pub["position"]
+		var cur_facing = str(pub.get("facing", ""))
+		if int(cp.x) == int(bp.x) and int(cp.y) == int(bp.y) and cur_facing != str(pending.before_facing):
+			return {"outcome": "turned", "reason": "facing_changed", "summary": "仅原地转向 %s -> %s" % [str(pending.before_facing), cur_facing]}
+	var cur_map = str(world.get("map_name", ""))
+	var cur_grid_sig = to_json(world.get("grid_rows", []))
+	var has_major_ev = false
+	for ev in diff_evs:
+		var k = str(ev.get("kind", ""))
+		if k in ["sentence_legal", "power_changed", "map_changed", "mode_changed"]:
+			has_major_ev = true
+			break
+	if cur_mode == str(pending.before_mode) and cur_map == str(pending.before_map) and cur_grid_sig == str(pending.before_grid_sig) and not has_major_ev:
+		if action == "backspace":
+			return {"outcome": "no_effect", "reason": "backspace_no_effect", "summary": "删字未产生可见变化"}
+		if action == "split" and not world.has("sprite_animations"):
+			return {"outcome": "no_effect", "reason": "split_no_effect", "summary": "拆字未产生可见变化"}
+		if action == "accept" and cur_mode == "map_explore" and diff_evs.empty():
+			return {"outcome": "no_effect", "reason": "accept_no_effect", "summary": "交互未产生可见反应"}
+	return {"outcome": "applied"}
+
 func _maybe_push_state(force):
-	if _peers.empty():
+	if _peers.empty() and _pending_ack == null:
 		return
 	var mode_info = _get_mode_info()
 	var world = _build_world_state(mode_info)
 	var pub = _build_self_public(world)
 	var sig = to_json({"w": world, "p": pub})
-	if not force and sig == _last_state_sig and _recent_se_queue.empty():
+	if not force and _pending_ack == null and sig == _last_state_sig and _recent_se_queue.empty():
 		return
 	_last_state_sig = sig
 	_last_pushed_mode = mode_info.mode
 	_last_pushed_stale = bool(mode_info.stale)
+	_last_pushed_grid_sig = to_json(world.get("grid_rows", []))
+	_last_pushed_map = str(world.get("map_name", ""))
 	var diff_evs = _collect_diff_events(world, pub)
 	_frame_id += 1
 	for dev in diff_evs:
@@ -1485,6 +1814,24 @@ func _maybe_push_state(force):
 		if str(dev.get("urgency", "")) == "interrupt" or dk == "mode_changed" or dk == "map_changed" or dk == "power_changed":
 			_last_critical_frame_id = _frame_id
 			break
+	if _pending_ack != null:
+		var pending = _pending_ack
+		_pending_ack = null
+		var fb = _compute_action_feedback(pending, mode_info, world, pub, diff_evs)
+		var ack = {
+			"type": "action_ack",
+			"action_id": str(pending.action_id),
+			"ok": true,
+			"settled_frame_id": _frame_id,
+			"transitioning": bool(mode_info.stale),
+			"feedback": fb
+		}
+		if str(pending.action_id) != "":
+			if _seen_action_ids.size() > 512:
+				_seen_action_ids.clear()
+			_seen_action_ids[str(pending.action_id)] = ack.duplicate()
+		if _peers.has(int(pending.peer_id)):
+			_send_json(int(pending.peer_id), ack)
 	var actions = _build_available_actions(mode_info)
 	for id in _peers.keys():
 		var info = _peers[id]
@@ -1508,6 +1855,8 @@ func _push_frame_to_peer(id, _force):
 	var mode_info = _get_mode_info()
 	var world = _build_world_state(mode_info)
 	var pub = _build_self_public(world)
+	_last_pushed_grid_sig = to_json(world.get("grid_rows", []))
+	_last_pushed_map = str(world.get("map_name", ""))
 	if _frame_id == 0:
 		_frame_id = 1
 	var actions = _build_available_actions(mode_info)
@@ -1535,6 +1884,19 @@ func _handle_action(id, msg):
 		dup_ack["duplicate"] = true
 		_send_json(id, dup_ack)
 		return
+	if _pending_ack != null and action_id != "" and str(_pending_ack.action_id) == action_id:
+		return
+	if _settle_active:
+		_send_json(id, {
+			"type": "action_ack",
+			"action_id": action_id,
+			"ok": false,
+			"error": "illegal_action",
+			"detail": "Previous action is still settling.",
+			"transitioning": true,
+			"feedback": {"outcome": "blocked", "reason": "settling", "summary": "上一动作尚未结算完成"}
+		})
+		return
 	if not msg.has("frame_id") or not (typeof(msg.get("frame_id")) in [TYPE_INT, TYPE_REAL]):
 		_send_json(id, {"type": "action_ack", "action_id": action_id, "ok": false, "error": "invalid_params", "detail": "frame_id is required and must be an integer."})
 		return
@@ -1555,7 +1917,19 @@ func _handle_action(id, msg):
 			is_allowed = true
 			break
 	if not is_allowed:
-		var rej = {"type": "action_ack", "action_id": action_id, "ok": false, "error": "illegal_action", "detail": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode], "transitioning": bool(mode_info.stale)}
+		var rej = {
+			"type": "action_ack",
+			"action_id": action_id,
+			"ok": false,
+			"error": "illegal_action",
+			"detail": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode],
+			"transitioning": bool(mode_info.stale),
+			"feedback": {
+				"outcome": "blocked",
+				"reason": "illegal_action",
+				"summary": "Action '%s' is not allowed in mode '%s'" % [action, mode_info.mode]
+			}
+		}
 		if action_id != "":
 			if _seen_action_ids.size() > 512:
 				_seen_action_ids.clear()
@@ -1656,44 +2030,53 @@ func _handle_action(id, msg):
 			err_code = "illegal_action"
 			detail = "Unsupported action: " + action
 
-	var fb = {
-		"outcome": "applied" if ok else "blocked"
-	}
 	if not ok:
-		fb["reason"] = err_code
-		fb["summary"] = detail
-	var ack = {
-		"type": "action_ack",
+		var err_ack = {
+			"type": "action_ack",
+			"action_id": action_id,
+			"ok": false,
+			"error": err_code,
+			"detail": detail,
+			"transitioning": bool(mode_info.stale),
+			"feedback": {
+				"outcome": "blocked",
+				"reason": err_code,
+				"summary": detail
+			}
+		}
+		if action_id != "":
+			if _seen_action_ids.size() > 512:
+				_seen_action_ids.clear()
+			_seen_action_ids[action_id] = err_ack.duplicate()
+		_send_json(id, err_ack)
+		return
+
+	_action_before_mode = mode_info.mode
+	_action_before_pos = null
+	_action_before_facing = ""
+	var gmap_a = Global.game_map if Global != null else null
+	if gmap_a != null and is_instance_valid(gmap_a) and gmap_a.player != null and is_instance_valid(gmap_a.player):
+		var pa = gmap_a.player
+		var dmap_a = {2: "down", 4: "left", 6: "right", 8: "up"}
+		_action_before_pos = {"x": int(pa.nowPos.x), "y": int(pa.nowPos.y)}
+		_action_before_facing = dmap_a.get(int(pa.direction), "down")
+	_pending_ack = {
+		"peer_id": id,
 		"action_id": action_id,
-		"ok": ok,
-		"transitioning": bool(mode_info.stale),
-		"feedback": fb
+		"action": action,
+		"before_mode": _action_before_mode,
+		"before_pos": _action_before_pos,
+		"before_facing": _action_before_facing,
+		"before_map": _last_pushed_map,
+		"before_grid_sig": _last_pushed_grid_sig
 	}
-	if not ok:
-		ack["error"] = err_code
-		ack["detail"] = detail
-	if action_id != "":
-		if _seen_action_ids.size() > 512:
-			_seen_action_ids.clear()
-		_seen_action_ids[action_id] = ack.duplicate()
-	_send_json(id, ack)
-	if ok:
-		if action == "wait":
-			_maybe_push_state(true)
-		else:
-			_action_before_mode = mode_info.mode
-			_action_before_pos = null
-			_action_before_facing = ""
-			var gmap_a = Global.game_map if Global != null else null
-			if gmap_a != null and is_instance_valid(gmap_a) and gmap_a.player != null and is_instance_valid(gmap_a.player):
-				var pa = gmap_a.player
-				var dmap_a = {2: "down", 4: "left", 6: "right", 8: "up"}
-				_action_before_pos = {"x": int(pa.nowPos.x), "y": int(pa.nowPos.y)}
-				_action_before_facing = dmap_a.get(int(pa.direction), "down")
-			_saw_push_anim = false
-			_saw_backspace_fail = false
-			_settle_active = true
-			_settle_action = action
-			_settle_min_frames = 5 if action == "pull_lock" else 4
-			_settle_max_frames = 75
-			_settle_stable_frames = 0
+	if action == "wait":
+		_maybe_push_state(true)
+	else:
+		_saw_push_anim = false
+		_saw_backspace_fail = false
+		_settle_active = true
+		_settle_action = action
+		_settle_min_frames = 6 if (action == "pull_lock" or action == "backspace") else 4
+		_settle_max_frames = 75
+		_settle_stable_frames = 0
