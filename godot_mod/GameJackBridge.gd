@@ -410,16 +410,20 @@ func _handle_join(id, msg):
 		_send_json(id, {"type": "error", "error": "version_mismatch", "detail": "Expected 0.x"})
 		return
 	var req_token = str(msg.get("seat_token", ""))
+	var seat_active = (_seat_peer_id != -1 and _seat_peer_id != id and _server.has_peer(_seat_peer_id))
 	if req_token != "" and req_token != _seat_token:
 		_send_json(id, {"type": "error", "error": "invalid_seat_token", "detail": "seat_token does not match active seat."})
 		return
 	# Require valid seat_token to take over an active online seat
-	if _seat_peer_id != -1 and _seat_peer_id != id and _server.has_peer(_seat_peer_id):
+	if seat_active:
 		if req_token == "" or req_token != _seat_token:
 			_send_json(id, {"type": "error", "error": "seat_occupied", "detail": "Seat is currently occupied; provide valid seat_token to reconnect."})
 			return
 		_server.disconnect_peer(_seat_peer_id, 1000, "taken_over")
 		_peers.erase(_seat_peer_id)
+	elif req_token == "":
+		# Rotate token on fresh unauthenticated join after previous disconnect
+		_seat_token = _gen_token("tok")
 	_seat_peer_id = id
 	_peers[id] = {
 		"role": "player",
@@ -1652,11 +1656,18 @@ func _handle_action(id, msg):
 			err_code = "illegal_action"
 			detail = "Unsupported action: " + action
 
+	var fb = {
+		"outcome": "applied" if ok else "blocked"
+	}
+	if not ok:
+		fb["reason"] = err_code
+		fb["summary"] = detail
 	var ack = {
 		"type": "action_ack",
 		"action_id": action_id,
 		"ok": ok,
-		"transitioning": bool(mode_info.stale)
+		"transitioning": bool(mode_info.stale),
+		"feedback": fb
 	}
 	if not ok:
 		ack["error"] = err_code
