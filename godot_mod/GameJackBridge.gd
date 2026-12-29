@@ -153,6 +153,7 @@ func _ready():
 	_log("GameJackBridge _ready() started! Godot=%s" % str(Engine.get_version_info()))
 	_seat_token = _gen_token("tok")
 	_server = WebSocketServer.new()
+	_server.bind_ip = "127.0.0.1"
 	_server.connect("client_connected", self, "_on_client_connected")
 	_server.connect("client_disconnected", self, "_on_client_disconnected")
 	_server.connect("client_close_request", self, "_on_client_close_request")
