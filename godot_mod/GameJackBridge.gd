@@ -407,14 +407,17 @@ func _check_protocol_major(ver):
 func _handle_join(id, msg):
 	var proto = str(msg.get("protocol", PROTOCOL_VERSION))
 	if not _check_protocol_major(proto):
-		_send_json(id, {"type": "error", "error": "unsupported_protocol", "detail": "Expected 0.x"})
+		_send_json(id, {"type": "error", "error": "version_mismatch", "detail": "Expected 0.x"})
 		return
 	var req_token = str(msg.get("seat_token", ""))
 	if req_token != "" and req_token != _seat_token:
 		_send_json(id, {"type": "error", "error": "invalid_seat_token", "detail": "seat_token does not match active seat."})
 		return
-	# Take over old connection if any
+	# Require valid seat_token to take over an active online seat
 	if _seat_peer_id != -1 and _seat_peer_id != id and _server.has_peer(_seat_peer_id):
+		if req_token == "" or req_token != _seat_token:
+			_send_json(id, {"type": "error", "error": "seat_occupied", "detail": "Seat is currently occupied; provide valid seat_token to reconnect."})
+			return
 		_server.disconnect_peer(_seat_peer_id, 1000, "taken_over")
 		_peers.erase(_seat_peer_id)
 	_seat_peer_id = id
@@ -437,7 +440,7 @@ func _handle_join(id, msg):
 func _handle_spectate(id, msg):
 	var proto = str(msg.get("protocol", PROTOCOL_VERSION))
 	if not _check_protocol_major(proto):
-		_send_json(id, {"type": "error", "error": "unsupported_protocol", "detail": "Expected 0.x"})
+		_send_json(id, {"type": "error", "error": "version_mismatch", "detail": "Expected 0.x"})
 		return
 	# Strictly downgrade omniscient requests to public to uphold Information Parity
 	_peers[id] = {

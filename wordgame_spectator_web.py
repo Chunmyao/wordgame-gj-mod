@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import hmac
 import json
 import os
 import queue
@@ -24,6 +25,7 @@ import secrets
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 import webbrowser
 from http import HTTPStatus
@@ -38,6 +40,7 @@ from builtin_ai_driver import PROVIDER_PRESETS, BuiltinAIDriver
 
 BASE_DIR = Path(sys.executable).resolve().parent if mod_manager.is_frozen() else Path(__file__).resolve().parent
 SAMPLE_PATH = mod_manager.resource_path("samples/stage1_frame.json")
+WEB_API_TOKEN = secrets.token_urlsafe(32)
 
 HTML_PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -2136,11 +2139,43 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Expected JSON object")
         return payload
 
+    def _validate_host_and_origin(self) -> tuple[bool, str]:
+        allowed_hosts = {"127.0.0.1", "localhost", "::1"}
+        host_hdr = (self.headers.get("Host") or "").strip()
+        if host_hdr:
+            ph = urllib.parse.urlparse(f"http://{host_hdr}")
+            if (ph.hostname or "").lower() not in allowed_hosts:
+                return False, "invalid_host"
+        origin_hdr = (self.headers.get("Origin") or "").strip()
+        if origin_hdr:
+            po = urllib.parse.urlparse(origin_hdr)
+            srv_port = int(self.server.server_address[1])
+            if po.scheme != "http" or (po.hostname or "").lower() not in allowed_hosts or po.port != srv_port:
+                return False, "invalid_origin"
+        return True, ""
+
+    def _check_web_token(self) -> bool:
+        provided = (self.headers.get("X-GJ-Token") or "").strip()
+        return bool(provided) and hmac.compare_digest(provided, WEB_API_TOKEN)
+
     def do_GET(self) -> None:
+        ok_ho, err_ho = self._validate_host_and_origin()
+        if not ok_ho:
+            self._send_json({"ok": False, "error": err_ho}, HTTPStatus.FORBIDDEN)
+            return
         if self.path == "/" or self.path.startswith("/?"):
-            body = HTML_PAGE.encode("utf-8")
+            inject = (
+                f'<meta name="gj-web-token" content="{WEB_API_TOKEN}" />'
+                '<script>(function(){const t=document.querySelector(\'meta[name="gj-web-token"]\')?.content||"";'
+                'const _f=window.fetch.bind(window);window.fetch=function(u,o){o=Object.assign({},o||{});'
+                'const h=new Headers(o.headers||{});if(t&&!h.has("X-GJ-Token"))h.set("X-GJ-Token",t);'
+                'o.headers=h;return _f(u,o);};})();</script>'
+            )
+            page = HTML_PAGE.replace("</head>", f"{inject}\n</head>", 1) if "</head>" in HTML_PAGE else inject + HTML_PAGE
+            body = page.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -2261,6 +2296,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        ok_ho, err_ho = self._validate_host_and_origin()
+        if not ok_ho:
+            self._send_json({"ok": False, "error": err_ho}, HTTPStatus.FORBIDDEN)
+            return
+        if self.path == "/thought":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):
+                self._send_json({"ok": False, "error": "loopback_only"}, HTTPStatus.FORBIDDEN)
+                return
+            if (self.headers.get("Origin") or "").strip() and not self._check_web_token():
+                self._send_json({"ok": False, "error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+                return
+        elif not self._check_web_token():
+            self._send_json({"ok": False, "error": "unauthorized"}, HTTPStatus.UNAUTHORIZED)
+            return
+
         if self.path == "/pause":
             try:
                 payload = self._read_json()
